@@ -1,6 +1,7 @@
 # 本机真实配置与抓包得到的凭据，绝不提交
 config/capture.env
 config/stb-auth-params.json
+config/playlist-rules.json
 *.local
 *.local.*
 secrets/

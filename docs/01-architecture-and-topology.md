@@ -17,6 +17,7 @@
 | 抓 | 在 OpenWrt 路由器上临时桥接 ITV 口与机顶盒口，抓机顶盒单播流量 | `scripts/capture/capture-ctl.py` |
 | 拆 | pcap → TCP 流重组 → HTTP 请求/响应（chunked + gzip） | `scripts/capture/parse-http.py` |
 | 解 | 频道列表页面 → 结构化频道表 JSON / m3u / txt | `scripts/iptv/parse-channel-list.py` |
+| 洗 | 频道表 JSON + 本地清洗规则 → dx.txt / dx.m3u（改名、4K 合并、备用源、回看模板） | `scripts/iptv/build-playlist.py` |
 | 重放 | 用抓包得到的认证参数，从路由器重放认证，刷新频道表 / 官方 EPG | `scripts/iptv/refetch-channel-list.py`、`scripts/epg/refetch-epg.py` |
 | 对 | 抓取结果 vs 现有播放列表 / XMLTV，输出差异报告 | `scripts/iptv/diff-channels.py`、`scripts/epg/diff-epg.py` |
 
@@ -73,6 +74,7 @@ ip rule add to <EPG节点IP> lookup 100 priority 999     # 走 br-itv；用完�
         ▼
  capture/channels/{channels.json,channels-main.m3u,channels-main.txt}
         │
+        ├─ build-playlist.py（按 rules 清洗 → capture/playlist/dx.txt + dx.m3u）
         ├─ refetch-channel-list.py（重放认证，刷新同一份数据，可做前后 diff）
         ├─ refetch-epg.py（重放认证 → 直播频道列表 + channelProgData → official-epg.json）
         └─ scripts/iptv/diff-channels.py、scripts/epg/diff-epg.py → Markdown 差异报告

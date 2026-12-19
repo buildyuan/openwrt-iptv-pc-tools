@@ -140,3 +140,23 @@ Cookie: JSESSIONID=<...>
   不内置任何“购物频道”等过滤名单，由使用者自行解释；
 - **EPG 比对**（`diff-epg.py`）：频道名做归一（去空格/连字符、去结尾“高清/超高清/标清/4K”、转大写），
   可用 `--alias` 补充人工别名；XMLTV 可选，支持 `.xml` 与 `.xml.gz`。
+
+## 3. 频道表清洗 → dx.txt / dx.m3u（`build-playlist.py`）
+
+输入为上一节 `channels.json`，规则全部来自本地 `--rules` JSON（模板 `config/playlist-rules.example.json`），脚本本身不内置任何频道名/地址/回看 URL。
+
+处理顺序：
+
+1. 跳过画中画与无组播地址的条目（`--include-pip` 或 `keep_pip: true` 可保留画中画），按 `group` 分组并保持输入顺序；
+2. `address_names`：按组播地址钉死频道名（地址稳定、名称易变）；
+3. `rename`：按名称改名（先归一名称，后续规则按最终名写）；
+4. `merge_4k`：`{主频道: 4K频道}`，把 4K 频道地址前置并入主频道，移除 4K 条目；
+5. 同组同名合并（保留首次出现位置，地址去重追加）；
+6. `extra_backup`：`{频道名: 地址}` 备用源插到地址表第 2 位（已存在则跳过）；
+7. `drop_names` / `drop_groups` 过滤，`group_rename` 合并分组，`group_order` 排序；
+8. 写 `dx.txt`：`分组,#genre#` 行 + 每条地址一行 `名称,rtp://ip:port`（CRLF）；
+9. 以 `dx.txt` 为准重建 `dx.m3u`：`#EXTM3U`（`epg_url` 非空时带 `x-tvg-url`） + `#EXTINF:-1 tvg-name="<tvg_aliases 或显示名>" group-title="<分组>"[catchup 属性],<显示名>` + 地址行（CRLF）。
+
+回看属性：`replay_overrides[频道名]` → `replay_by_address[地址]` → 同频道其它地址的 `replay_by_address` 兜底；模板默认 ` catchup="default" catchup-source="{url}?playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}"`，可用 `catchup_template` 覆盖（必须保留 `{url}` 占位）。没有回看源则不写 catchup 属性。
+
+输出默认落在 `capture/playlist/dx.txt` 与 `dx.m3u`（`--basename` 可改前缀，`--out-dir` 可改目录）；均为运行时产物，不入库。

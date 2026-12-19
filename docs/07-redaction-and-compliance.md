@@ -54,5 +54,5 @@ git log --all --stat | grep -Ei '\.pcap|stb-auth|capture\.env'
 
 ## 6. 许可证
 
-本仓库以 MIT License 发布（见 `license`），按“现状”提供，不附带任何担保；因使用本仓库产生的
+本仓库以 MIT License 发布（见 `LICENSE`），按“现状”提供，不附带任何担保；因使用本仓库产生的
 账号风险、合规风险由使用者自行承担。

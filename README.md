@@ -21,7 +21,8 @@
 | 频道列表页面 → 结构化频道表 | `scripts/iptv/parse-channel-list.py` | `capture/channels/channels.{json,m3u,txt}` |
 | 不用机顶盒，重放认证刷新官方频道表 | `scripts/iptv/refetch-channel-list.py` | 同上（带前后 diff） |
 | 重放认证批量抓官方 EPG（当天节目单） | `scripts/epg/refetch-epg.py` | `capture/epg/official-epg.json` |
-| 抓取结果 vs 现有播放列表 / XMLTV | `scripts/iptv/diff-channels.py`、`diff-epg.py` | Markdown 差异报告 |
+| 抓取到的频道表清洗成 dx.txt / dx.m3u | `scripts/iptv/build-playlist.py` | `capture/playlist/dx.{txt,m3u}` |
+| 抓取结果 vs 现有播放列表 / XMLTV | `scripts/iptv/diff-channels.py`、`scripts/epg/diff-epg.py` | Markdown 差异报告 |
 
 ## 1. 它能做什么、不做什么
 
@@ -42,14 +43,15 @@
 
 ```
 openwrt-iptv-epg-capture/
-├── readme.md                  · 本文件（面向人）
-├── agents.md                  · 给 AI 助手的执行卡（约定、职责、输入输出、扩展规则）
-├── license                    · MIT
+├── README.md                  · 本文件（面向人）
+├── AGENTS.md                  · 给 AI 助手的执行卡（约定、职责、输入输出、扩展规则）
+├── LICENSE                    · MIT
 ├── requirements.txt           · 电脑侧依赖（仅 paramiko）
 ├── .gitignore / .gitattributes
 ├── config/
 │   ├── capture.env.example        · 配置模板（复制为 capture.env 使用）
-│   └── stb-auth-params.example.json · 认证参数模板（复制为 stb-auth-params.json 使用）
+│   ├── stb-auth-params.example.json · 认证参数模板（复制为 stb-auth-params.json 使用）
+│   └── playlist-rules.example.json  · 频道清洗规则模板（复制为 playlist-rules.json 使用）
 ├── scripts/
 │   ├── lib/router-ssh.py            · 共享：路由器 SSH 小工具（配置来自 env / 环境变量）
 │   ├── capture/                     · 共享抓包工具（IPTV / EPG 都用）
@@ -58,6 +60,7 @@ openwrt-iptv-epg-capture/
 │   ├── iptv/                        · IPTV 频道表脚本
 │   │   ├── parse-channel-list.py    · 频道列表页面 → JSON / m3u / txt
 │   │   ├── refetch-channel-list.py  · 重放认证，刷新官方频道表
+│   │   ├── build-playlist.py        · 抓取频道表按规则清洗 → dx.txt / dx.m3u
 │   │   └── diff-channels.py         · 抓取频道表 vs 播放列表
 │   └── epg/                         · EPG 节目单脚本
 │       ├── refetch-epg.py           · 重放认证，抓官方 EPG 直播频道列表 + 当天节目单
@@ -148,7 +151,19 @@ python3 scripts/epg/refetch-epg.py --env config/capture.env --limit 5 --out /tmp
 python3 scripts/epg/refetch-epg.py --env config/capture.env --out capture/epg             # 全量
 ```
 
-**(4) 差异报告**
+**(4) 清洗抓取频道表 → dx.txt / dx.m3u**
+
+规则写在本地 `config/playlist-rules.json`（模板 `config/playlist-rules.example.json`，已被 `.gitignore` 忽略）：
+
+```bash
+cp config/playlist-rules.example.json config/playlist-rules.json   # 按需填写
+python3 scripts/iptv/build-playlist.py --channels capture/channels/channels.json \
+    --rules config/playlist-rules.json --out-dir capture/playlist
+```
+
+清洗流程：跳过画中画/无组播条目 → 按地址固定名称 → 改名 → 合并 4K 源 → 同组同名合并 → 插入备用源 → 过滤/分组更名/排序 → 输出 `dx.txt`（`分组,#genre#` + `名称,地址`）并以 txt 为准重建 `dx.m3u`（可选 catchup 回看模板、tvg-name 分离）。规则字段说明见脚本文档字符串与 `config/playlist-rules.example.json`。
+
+**(5) 差异报告**
 
 ```bash
 python3 scripts/iptv/diff-channels.py --captured capture/channels/channels.json \
@@ -203,4 +218,4 @@ python3 scripts/epg/diff-epg.py --epg capture/epg/official-epg.json \
 
 ## 许可
 
-[MIT](license)
+[MIT](LICENSE)

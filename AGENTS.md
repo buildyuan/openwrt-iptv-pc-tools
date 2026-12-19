@@ -1,4 +1,4 @@
-# agents.md — 给 AI 助手的执行卡
+# AGENTS.md — 给 AI 助手的执行卡
 
 > 目标：让另一个 AI 在**只读本仓库**的情况下，明白每个脚本的职责、输入输出、副作用与禁区，
 > 能安全地帮用户跑通「抓包 → 解析 → 重放 → 比对」，并在扩展时保持仓库约定。
@@ -31,6 +31,7 @@
 | `scripts/capture/parse-http.py` | 电脑 | `pcap...`、`--ports`、`--out` | `r_*.txt/.bin`、`q_*.txt`、`index.txt`、`summary.txt` | 只写 `--out` 目录 | 0 |
 | `scripts/iptv/parse-channel-list.py` | 电脑 | 频道列表 HTML（或作为模块被调用） | `channels.json`、`channels-all.m3u`、`channels-main.m3u`、`channels-main.txt` | 只写 `--out` 目录 | 0 / 1 未解析到频道 |
 | `scripts/iptv/refetch-channel-list.py` | 电脑 → SSH 路由器 | `--env`、`--params`（默认 `AUTH_PARAMS`）、`--out`、`--save-html` | 同上（覆盖到 `--out`）；与旧 `channels.json` 做新增/消失 diff | 路由器：临时 `ip rule add ... table ITV_TABLE`（trap 删除）、`wget` 访问 EPG、`/tmp/rf_*` 临时文件（结束时删） | 0 / 1 认证或拉取失败 / 2 配置错误 |
+| `scripts/iptv/build-playlist.py` | 电脑 | `--channels channels.json`、`--rules`（可选）、`--out-dir`、`--basename`、`--include-pip` | `dx.txt`、`dx.m3u`（同目录，CRLF） | 只写 `--out-dir` | 0 / 1 输入错误 / 2 规则或参数错误 |
 | `scripts/epg/refetch-epg.py` | 电脑 → SSH 路由器 | `--env`、`--params`、`--out`、`--limit`（冒烟） | `official-epg.json` | 同上的临时规则；`/tmp/epg_rf*`（结束时删）；路由器上循环 `wget` N 次（N≈百余） | 0 / 1 / 2 |
 | `scripts/iptv/diff-channels.py` | 电脑 | `--captured channels.json`、`--playlist txt|m3u`、`--report` | 终端摘要或 Markdown 报告 | 只写 `--report` | 0 |
 | `scripts/epg/diff-epg.py` | 电脑 | `--epg official-epg.json`、`--playlist`、可选 `--xmltv`、`--alias`、`--report` | 同上 | 只写 `--report` | 0 |
@@ -49,6 +50,7 @@
 | `EPG_CATEGORY_ID` | 必填（32 位数字，从抓包抄） | 直播频道列表 `categoryId` |
 | `EPG_LIVE_PATH` / `EPG_PROG_PATH` | 见示例 | EPG 两个接口路径（以抓包为准） |
 | `AUTH_PARAMS` | `config/stb-auth-params.json` | 认证参数 JSON |
+| （独立文件）`playlist-rules.json` | 见 `config/playlist-rules.example.json` | 清洗规则：drop/rename/address_names/merge_4k/extra_backup/tvg_aliases/replay_* 等（本地私有，已忽略） |
 
 参数文件 schema 见 `config/stb-auth-params.example.json`；`epg.node` 是 `ip:port`；`form.UserID` 为原始账号（脚本内部按抓包规律：ValidAuthentication 用二次编码、频道表用一次编码）。
 
@@ -56,6 +58,7 @@
 
 - **`capture/channels/channels.json`**：数组；每项 `{number, name, channel_id, multicast, is_hd, timeshift, timeshift_len, has_timeshift_url, pip, group}`；**不得**包含 `TimeShiftURL` 或任何 Token。
 - **`capture/epg/official-epg.json`**：对象；顶层 `{fetched_at, partial, channel_total, fetched_channels, channels_with_programs, total_programs, days[], channels[]}`；每个 channel：`{index, name, channel_id, definition, sort, program_count, query_end, programs[]}`；program：`{name, start, end, day, id, code, type}`。`--limit` 时 `partial=true`。
+- **`capture/playlist/dx.txt`**：`分组,#genre#` 行 + 每条地址一行 `名称,rtp://ip:port`（CRLF）；**`dx.m3u`** 以 txt 的频道/地址/顺序为准重建：`#EXTM3U` + `#EXTINF:-1 tvg-name="..." group-title="..."[ catchup="default" catchup-source="<rtsp>?playseek=..."] ,显示名` + 地址行（CRLF）。
 - **`capture/http/index.txt`**：`文件名 | 状态行 | content-type | 编码 | raw字节 | 解码字节 | 请求方法 | 请求路径 | 片段`。第 k 响应与第 k 请求的配对不可全信（keep-alive 错位），按正文内容找。
 - **`capture/http/` 文件命名**：`r_<server_ip_下划线>_<serverport>_<clientport>_<nn>.txt|.bin`、`q_<client_ip_下划线>_<sport>_<serverport>_<nn>.txt`。
 
@@ -67,6 +70,7 @@
 python3 scripts/capture/parse-http.py <pcap...> --ports 8082,33200 --out capture/http
 grep -l "ChannelCount" capture/http/r_*.txt
 python3 scripts/iptv/parse-channel-list.py <那个响应文件> --out capture/channels
+python3 scripts/iptv/build-playlist.py --channels capture/channels/channels.json --rules config/playlist-rules.json --out-dir capture/playlist
 python3 scripts/iptv/diff-channels.py --captured capture/channels/channels.json --playlist <txt|m3u> --report capture/report/channels-diff.md
 ```
 
@@ -78,8 +82,8 @@ python3 scripts/iptv/diff-channels.py --captured capture/channels/channels.json 
 
 ## 6. 修改与扩展规则
 
-1. **新增脚本**：按域放进对应目录——`scripts/iptv/`（频道表相关）、`scripts/epg/`（节目单相关）；两者共用的抓包/解析工具放 `scripts/capture/`，共享逻辑放 `scripts/lib/`。kebab-case 命名，带 docstring（原理/用法/退出码/注意）；同步更新 `readme.md` 的表格与 `agents.md` 的职责表。
-2. **参数化**：任何随时间/地点/账号变化的值都必须走 `--env`/`--params`/命令行参数，不得写进脚本常量；新增配置项先加到 `config/capture.env.example` 并在文档说明。
+1. **新增脚本**：按域放进对应目录——`scripts/iptv/`（频道表相关）、`scripts/epg/`（节目单相关）；两者共用的抓包/解析工具放 `scripts/capture/`，共享逻辑放 `scripts/lib/`。kebab-case 命名，带 docstring（原理/用法/退出码/注意）；同步更新 `README.md` 的表格与 `AGENTS.md` 的职责表。
+2. **参数化**：任何随时间/地点/账号变化的值都必须走 `--env`/`--params`/命令行参数，不得写进脚本常量；新增配置项先加到 `config/capture.env.example` 并在文档说明。频道名/地址/回看 URL 等清洗规则放 `config/playlist-rules.json`（模板 `.example.json`），**不得写进 `build-playlist.py` 代码**。
 3. **不引入重依赖**：电脑侧只允许 Python 标准库 + `paramiko`；路由器侧只用固件已有的 `tcpdump`/`wget`/`ip`/`brctl`/`sh`（不要假设路由器有 python/jq/git）。
 4. **写远程 shell 时**：变量用 `shlex.quote` 或模板替换前做白名单校验；规则必须 `trap` 清理；临时文件用 `/tmp/...` 固定前缀并在结束时删除；失败时也要清理。
 5. **输出可机读**：日志里保留稳定英文标记（`CHECK ...: OK/FAIL`、`FAIL_AUTH`、`DONE`、`ChannelCount`）；退出码保持 0/1/2 语义不变。
