@@ -1,0 +1,27 @@
+{
+  "_note": "本地私有凭据（由机顶盒认证抓包解析得到）；复制为 config/stb-auth-params.json 后填真实值，切勿提交",
+  "captured_at": "1970-01-01T00:00:00+08:00",
+  "epg": {
+    "eds": "198.51.100.10:8082",
+    "node": "203.0.113.20:33200"
+  },
+  "form": {
+    "UserID": "USER00000000@ITV",
+    "Authenticator": "REPLACE-WITH-256-HEX-CHARS-FROM-CAPTURE",
+    "STBType": "STB-MODEL-EXAMPLE",
+    "STBVersion": "V100R000C00L000",
+    "SoftwareVersion": "V100R000C00L000000",
+    "STBID": "00000000000000000000000000000000",
+    "stbid": "000000",
+    "areaId": "00000",
+    "templateName": "example",
+    "mac": "AA:BB:CC:DD:EE:FF",
+    "conntype": "4",
+    "userToken": "0000000000000000000000000000000",
+    "userGroupId": "1",
+    "UserField": "2",
+    "Lang": "1",
+    "SupportHD": "1"
+  },
+  "tempKey": "00000000000000000000000000000000"
+}

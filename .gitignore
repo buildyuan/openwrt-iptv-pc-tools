@@ -1,0 +1,36 @@
+# 本机真实配置与抓包得到的凭据，绝不提交
+config/capture.env
+config/stb-auth-params.json
+*.local
+*.local.*
+secrets/
+
+# 抓包 / 抓取产物（含个人或运营商业务数据，禁止入库）
+/capture/
+/work/
+/build/
+*.pcap
+*.pcap[0-9]*
+*.pcapng
+*.tar.gz
+*.tgz
+official-epg*.json
+channels*.json
+*.m3u
+*.m3u8
+http-dump/
+epg-dump/
+*.html
+
+# 日志与缓存
+*.log
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
