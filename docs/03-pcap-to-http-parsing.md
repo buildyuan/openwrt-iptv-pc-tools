@@ -8,7 +8,7 @@
 - keep-alive 连接上同一 TCP 流里连续多个请求/响应；
 - 认证/频道表页面本质是 HTML 里嵌 JS（`CTCSetConfig(...)`、`parent.getData(...)`），没有标准 JSON API。
 
-`scripts/parse/parse-http.py` 做的事情：
+`scripts/capture/parse-http.py` 做的事情：
 
 1. 读经典 pcap（大小端都支持），按链路类型取 IPv4 包体（Ethernet / VLAN / SLL / loopback / raw）；
 2. 只处理 TCP，按 `(src, sport, dst, dport)` 重组单向字节流（以 SYN 的 seq+1 为起点，缺口补 0）；
@@ -22,11 +22,11 @@
 
 ```bash
 # 只看认证/EPG 端口，输出到 capture/http
-python3 scripts/parse/parse-http.py capture/pcap/capture_*.pcap \
+python3 scripts/capture/parse-http.py capture/pcap/capture_*.pcap \
     --ports 8082,33200 --out capture/http
 
 # 不过滤端口（抓包文件只含机顶盒单播，连接数可控）
-python3 scripts/parse/parse-http.py capture/pcap/capture_0.pcap --out capture/http
+python3 scripts/capture/parse-http.py capture/pcap/capture_0.pcap --out capture/http
 ```
 
 输出命名：

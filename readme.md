@@ -17,11 +17,11 @@
 | 你想干什么 | 用什么 | 产物 |
 |---|---|---|
 | 抓机顶盒的认证 / 频道表 / 节目单流量 | `scripts/capture/capture-ctl.py start|pull|restore` | `capture/pcap/capture_*.pcap` |
-| 把 pcap 解成可读 HTTP 报文（chunked+gzip） | `scripts/parse/parse-http.py` | `capture/http/r_*`、`q_*`、`index.txt` |
-| 频道列表页面 → 结构化频道表 | `scripts/parse/parse-channel-list.py` | `capture/channels/channels.{json,m3u,txt}` |
-| 不用机顶盒，重放认证刷新官方频道表 | `scripts/replay/refetch-channel-list.py` | 同上（带前后 diff） |
-| 重放认证批量抓官方 EPG（当天节目单） | `scripts/replay/refetch-epg.py` | `capture/epg/official-epg.json` |
-| 抓取结果 vs 现有播放列表 / XMLTV | `scripts/report/diff-channels.py`、`diff-epg.py` | Markdown 差异报告 |
+| 把 pcap 解成可读 HTTP 报文（chunked+gzip） | `scripts/capture/parse-http.py` | `capture/http/r_*`、`q_*`、`index.txt` |
+| 频道列表页面 → 结构化频道表 | `scripts/iptv/parse-channel-list.py` | `capture/channels/channels.{json,m3u,txt}` |
+| 不用机顶盒，重放认证刷新官方频道表 | `scripts/iptv/refetch-channel-list.py` | 同上（带前后 diff） |
+| 重放认证批量抓官方 EPG（当天节目单） | `scripts/epg/refetch-epg.py` | `capture/epg/official-epg.json` |
+| 抓取结果 vs 现有播放列表 / XMLTV | `scripts/iptv/diff-channels.py`、`diff-epg.py` | Markdown 差异报告 |
 
 ## 1. 它能做什么、不做什么
 
@@ -51,14 +51,17 @@ openwrt-iptv-epg-capture/
 │   ├── capture.env.example        · 配置模板（复制为 capture.env 使用）
 │   └── stb-auth-params.example.json · 认证参数模板（复制为 stb-auth-params.json 使用）
 ├── scripts/
-│   ├── lib/router-ssh.py          · 路由器 SSH 小工具（配置来自 env / 环境变量）
-│   ├── capture/capture-ctl.py     · start | stop | pull | restore | status
-│   ├── parse/parse-http.py        · pcap → HTTP 请求/响应
-│   ├── parse/parse-channel-list.py· 频道列表页面 → JSON / m3u / txt
-│   ├── replay/refetch-channel-list.py · 重放认证，刷新官方频道表
-│   ├── replay/refetch-epg.py      · 重放认证，抓官方 EPG 直播频道列表 + 当天节目单
-│   ├── report/diff-channels.py    · 抓取频道表 vs 播放列表
-│   └── report/diff-epg.py         · 官方 EPG vs 播放列表 / XMLTV
+│   ├── lib/router-ssh.py            · 共享：路由器 SSH 小工具（配置来自 env / 环境变量）
+│   ├── capture/                     · 共享抓包工具（IPTV / EPG 都用）
+│   │   ├── capture-ctl.py           · start | stop | pull | restore | status
+│   │   └── parse-http.py            · pcap → HTTP 请求/响应
+│   ├── iptv/                        · IPTV 频道表脚本
+│   │   ├── parse-channel-list.py    · 频道列表页面 → JSON / m3u / txt
+│   │   ├── refetch-channel-list.py  · 重放认证，刷新官方频道表
+│   │   └── diff-channels.py         · 抓取频道表 vs 播放列表
+│   └── epg/                         · EPG 节目单脚本
+│       ├── refetch-epg.py           · 重放认证，抓官方 EPG 直播频道列表 + 当天节目单
+│       └── diff-epg.py              · 官方 EPG vs 播放列表 / XMLTV
 ├── docs/
 │   ├── 01-architecture-and-topology.md · 拓扑、两种模式、数据流
 │   ├── 02-capture-workflow.md          · 抓包操作手册（含排查表）
@@ -132,25 +135,25 @@ python3 scripts/capture/capture-ctl.py restore --env config/capture.env   # 期�
 **(2) 解析 pcap → 找到频道表**
 
 ```bash
-python3 scripts/parse/parse-http.py capture/pcap/capture_*.pcap --ports 8082,33200 --out capture/http
+python3 scripts/capture/parse-http.py capture/pcap/capture_*.pcap --ports 8082,33200 --out capture/http
 grep -l "ChannelCount" capture/http/r_*.txt
-python3 scripts/parse/parse-channel-list.py capture/http/r_<...>.txt --out capture/channels
+python3 scripts/iptv/parse-channel-list.py capture/http/r_<...>.txt --out capture/channels
 ```
 
 **(3) 重放刷新频道表 / 官方 EPG**（需要先按 `docs/04 §4` 填好 `config/stb-auth-params.json` 与 `EPG_CATEGORY_ID`）
 
 ```bash
-python3 scripts/replay/refetch-channel-list.py --env config/capture.env --out capture/channels
-python3 scripts/replay/refetch-epg.py --env config/capture.env --limit 5 --out /tmp/epg_smoke  # 冒烟
-python3 scripts/replay/refetch-epg.py --env config/capture.env --out capture/epg             # 全量
+python3 scripts/iptv/refetch-channel-list.py --env config/capture.env --out capture/channels
+python3 scripts/epg/refetch-epg.py --env config/capture.env --limit 5 --out /tmp/epg_smoke  # 冒烟
+python3 scripts/epg/refetch-epg.py --env config/capture.env --out capture/epg             # 全量
 ```
 
 **(4) 差异报告**
 
 ```bash
-python3 scripts/report/diff-channels.py --captured capture/channels/channels.json \
+python3 scripts/iptv/diff-channels.py --captured capture/channels/channels.json \
     --playlist /path/to/dx.txt --report capture/report/channels-diff.md
-python3 scripts/report/diff-epg.py --epg capture/epg/official-epg.json \
+python3 scripts/epg/diff-epg.py --epg capture/epg/official-epg.json \
     --playlist /path/to/dx.txt --xmltv /path/to/epg.xml.gz --report capture/report/epg-diff.md
 ```
 

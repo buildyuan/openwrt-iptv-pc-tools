@@ -63,7 +63,7 @@ python3 scripts/capture/capture-ctl.py restore --env config/capture.env
 ## 2. 解析 pcap
 
 ```bash
-python3 scripts/parse/parse-http.py capture/pcap/capture_*.pcap --ports 8082,33200 --out capture/http
+python3 scripts/capture/parse-http.py capture/pcap/capture_*.pcap --ports 8082,33200 --out capture/http
 ```
 
 示意输出：
@@ -84,7 +84,7 @@ grep -l "getProgData"       capture/http/r_*.txt | head
 从 `getchannellistHWCTC` 的响应生成结构化频道表（不需要重放）：
 
 ```bash
-python3 scripts/parse/parse-channel-list.py capture/http/r_<...>.txt --out capture/channels
+python3 scripts/iptv/parse-channel-list.py capture/http/r_<...>.txt --out capture/channels
 # 示意：total=<N> main=<M> pip=<P> multicast=<M2> timeshift_main=<T>
 ```
 
@@ -101,7 +101,7 @@ python3 scripts/parse/parse-channel-list.py capture/http/r_<...>.txt --out captu
 ## 4. 重放刷新频道表
 
 ```bash
-python3 scripts/replay/refetch-channel-list.py --env config/capture.env --out capture/channels
+python3 scripts/iptv/refetch-channel-list.py --env config/capture.env --out capture/channels
 ```
 
 示意输出：
@@ -116,10 +116,10 @@ ChannelCount','<N>'
 ## 5. 重放抓官方 EPG（先冒烟，再全量）
 
 ```bash
-python3 scripts/replay/refetch-epg.py --env config/capture.env --limit 5 --out /tmp/epg_smoke
+python3 scripts/epg/refetch-epg.py --env config/capture.env --limit 5 --out /tmp/epg_smoke
 # 示意：直播频道 <N> 个（本次抓取 5 个）... partial=true
 
-python3 scripts/replay/refetch-epg.py --env config/capture.env --out capture/epg
+python3 scripts/epg/refetch-epg.py --env config/capture.env --out capture/epg
 # 示意：直播频道 <N> 个（本次抓取 <N> 个），有节目 <M> 个，节目共 <T> 条，日期 ['<YYYY-MM-DD>']
 ```
 
@@ -127,11 +127,11 @@ python3 scripts/replay/refetch-epg.py --env config/capture.env --out capture/epg
 
 ```bash
 # 抓取频道表 vs 现有播放列表
-python3 scripts/report/diff-channels.py --captured capture/channels/channels.json \
+python3 scripts/iptv/diff-channels.py --captured capture/channels/channels.json \
     --playlist /path/to/dx.txt --report capture/report/channels-diff.md
 
 # 官方 EPG vs 播放列表（可加 --xmltv 你的 XMLTV 文件）
-python3 scripts/report/diff-epg.py --epg capture/epg/official-epg.json \
+python3 scripts/epg/diff-epg.py --epg capture/epg/official-epg.json \
     --playlist /path/to/dx.txt --xmltv /path/to/epg.xml.gz --report capture/report/epg-diff.md
 ```
 

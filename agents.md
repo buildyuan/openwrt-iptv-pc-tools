@@ -18,6 +18,7 @@
 - **语言**：文档中文；脚本注释/docstring 中文；输出日志为英文关键字（便于 grep：`CHECK ...: OK/FAIL`、`FAIL_AUTH`、`DONE`）。
 - **换行**：LF（`.gitattributes` 已强制）。
 - **运行时目录**：`capture/`（pcap → http → channels → epg → report），不入库；配置在 `config/`，其中 `.example` 入库、真实文件不入库。
+- **目录按域划分**：`scripts/iptv/` 只放 IPTV 频道表脚本，`scripts/epg/` 只放 EPG 节目单脚本，`scripts/capture/` 放两者共用的抓包/解析工具（`capture-ctl.py`、`parse-http.py`），`scripts/lib/` 放被导入的共享库；不得把 IPTV 与 EPG 的业务脚本混放同一目录。
 - **共享代码**：`scripts/lib/router-ssh.py`（SSH、配置解析）由各脚本用 `importlib.util.spec_from_file_location` 加载；`parse-channel-list.py` 作为模块被 `refetch-channel-list.py` 复用（`parse_channels()` / `sanitize()` / `write_outputs()`）。
 - **脚本头部**：每个脚本有一行 `#!/usr/bin/env python3`、`# -*- coding: utf-8 -*-`、docstring（原理、用法、退出码、注意）。
 
@@ -27,12 +28,12 @@
 |---|---|---|---|---|---|
 | `scripts/lib/router-ssh.py` | 被导入 | env 文件 / 环境变量 | `load_settings` / `connect` / `run` / `run_bytes` | 无（只建 SSH 连接） | 抛异常 |
 | `scripts/capture/capture-ctl.py` | 电脑 → SSH 路由器 | `--env`；子命令 + `--out-dir` | 终端摘要；`pull` 写 `capture/pcap/capture_*.pcap` | **改路由器临时网桥**：`start` 停 `itv`/`igmpproxy`、建 `br-capture`、开 `tcpdump`；`pull` 停抓包并清理 `/tmp/epg_capture*`；`restore` 还原并自检 | 0 成功 / 1 自检或拉取失败 / 2 SSH/配置错误 |
-| `scripts/parse/parse-http.py` | 电脑 | `pcap...`、`--ports`、`--out` | `r_*.txt/.bin`、`q_*.txt`、`index.txt`、`summary.txt` | 只写 `--out` 目录 | 0 |
-| `scripts/parse/parse-channel-list.py` | 电脑 | 频道列表 HTML（或作为模块被调用） | `channels.json`、`channels-all.m3u`、`channels-main.m3u`、`channels-main.txt` | 只写 `--out` 目录 | 0 / 1 未解析到频道 |
-| `scripts/replay/refetch-channel-list.py` | 电脑 → SSH 路由器 | `--env`、`--params`（默认 `AUTH_PARAMS`）、`--out`、`--save-html` | 同上（覆盖到 `--out`）；与旧 `channels.json` 做新增/消失 diff | 路由器：临时 `ip rule add ... table ITV_TABLE`（trap 删除）、`wget` 访问 EPG、`/tmp/rf_*` 临时文件（结束时删） | 0 / 1 认证或拉取失败 / 2 配置错误 |
-| `scripts/replay/refetch-epg.py` | 电脑 → SSH 路由器 | `--env`、`--params`、`--out`、`--limit`（冒烟） | `official-epg.json` | 同上的临时规则；`/tmp/epg_rf*`（结束时删）；路由器上循环 `wget` N 次（N≈百余） | 0 / 1 / 2 |
-| `scripts/report/diff-channels.py` | 电脑 | `--captured channels.json`、`--playlist txt|m3u`、`--report` | 终端摘要或 Markdown 报告 | 只写 `--report` | 0 |
-| `scripts/report/diff-epg.py` | 电脑 | `--epg official-epg.json`、`--playlist`、可选 `--xmltv`、`--alias`、`--report` | 同上 | 只写 `--report` | 0 |
+| `scripts/capture/parse-http.py` | 电脑 | `pcap...`、`--ports`、`--out` | `r_*.txt/.bin`、`q_*.txt`、`index.txt`、`summary.txt` | 只写 `--out` 目录 | 0 |
+| `scripts/iptv/parse-channel-list.py` | 电脑 | 频道列表 HTML（或作为模块被调用） | `channels.json`、`channels-all.m3u`、`channels-main.m3u`、`channels-main.txt` | 只写 `--out` 目录 | 0 / 1 未解析到频道 |
+| `scripts/iptv/refetch-channel-list.py` | 电脑 → SSH 路由器 | `--env`、`--params`（默认 `AUTH_PARAMS`）、`--out`、`--save-html` | 同上（覆盖到 `--out`）；与旧 `channels.json` 做新增/消失 diff | 路由器：临时 `ip rule add ... table ITV_TABLE`（trap 删除）、`wget` 访问 EPG、`/tmp/rf_*` 临时文件（结束时删） | 0 / 1 认证或拉取失败 / 2 配置错误 |
+| `scripts/epg/refetch-epg.py` | 电脑 → SSH 路由器 | `--env`、`--params`、`--out`、`--limit`（冒烟） | `official-epg.json` | 同上的临时规则；`/tmp/epg_rf*`（结束时删）；路由器上循环 `wget` N 次（N≈百余） | 0 / 1 / 2 |
+| `scripts/iptv/diff-channels.py` | 电脑 | `--captured channels.json`、`--playlist txt|m3u`、`--report` | 终端摘要或 Markdown 报告 | 只写 `--report` | 0 |
+| `scripts/epg/diff-epg.py` | 电脑 | `--epg official-epg.json`、`--playlist`、可选 `--xmltv`、`--alias`、`--report` | 同上 | 只写 `--report` | 0 |
 
 重放脚本内置的临时规则一律 `trap 'ip rule del to <node> lookup <ITV_TABLE> priority <PRIO>' EXIT`；若中途异常，需提示用户在路由器上 `ip rule | grep <ITV_TABLE>` 确认无残留。
 
@@ -63,10 +64,10 @@
 **A. 只解析现有 pcap（不碰路由器）**
 
 ```bash
-python3 scripts/parse/parse-http.py <pcap...> --ports 8082,33200 --out capture/http
+python3 scripts/capture/parse-http.py <pcap...> --ports 8082,33200 --out capture/http
 grep -l "ChannelCount" capture/http/r_*.txt
-python3 scripts/parse/parse-channel-list.py <那个响应文件> --out capture/channels
-python3 scripts/report/diff-channels.py --captured capture/channels/channels.json --playlist <txt|m3u> --report capture/report/channels-diff.md
+python3 scripts/iptv/parse-channel-list.py <那个响应文件> --out capture/channels
+python3 scripts/iptv/diff-channels.py --captured capture/channels/channels.json --playlist <txt|m3u> --report capture/report/channels-diff.md
 ```
 
 **B. 抓包全流程**：`capture-ctl.py start` → 用户操作机顶盒（断电重启、开 EPG 页、**别看直播**）→ `pull` → `restore`（必须两项 CHECK OK）→ 解析。若用户仅要参数文件：从 `capture/http/q_*` 找 `ValidAuthenticationHWCTC` 与 `getchannellistHWCTC` 请求体填 `config/stb-auth-params.json`。
@@ -77,7 +78,7 @@ python3 scripts/report/diff-channels.py --captured capture/channels/channels.jso
 
 ## 6. 修改与扩展规则
 
-1. **新增脚本**：放进对应职责目录（`capture/ parse/ replay/ report/`），kebab-case 命名，带 docstring（原理/用法/退出码/注意）；共享逻辑放 `scripts/lib/`；同步更新 `readme.md` 的表格与 `agents.md` 的职责表。
+1. **新增脚本**：按域放进对应目录——`scripts/iptv/`（频道表相关）、`scripts/epg/`（节目单相关）；两者共用的抓包/解析工具放 `scripts/capture/`，共享逻辑放 `scripts/lib/`。kebab-case 命名，带 docstring（原理/用法/退出码/注意）；同步更新 `readme.md` 的表格与 `agents.md` 的职责表。
 2. **参数化**：任何随时间/地点/账号变化的值都必须走 `--env`/`--params`/命令行参数，不得写进脚本常量；新增配置项先加到 `config/capture.env.example` 并在文档说明。
 3. **不引入重依赖**：电脑侧只允许 Python 标准库 + `paramiko`；路由器侧只用固件已有的 `tcpdump`/`wget`/`ip`/`brctl`/`sh`（不要假设路由器有 python/jq/git）。
 4. **写远程 shell 时**：变量用 `shlex.quote` 或模板替换前做白名单校验；规则必须 `trap` 清理；临时文件用 `/tmp/...` 固定前缀并在结束时删除；失败时也要清理。

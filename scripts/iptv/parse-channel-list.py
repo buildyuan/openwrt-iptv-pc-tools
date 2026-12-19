@@ -7,8 +7,8 @@
 本脚本用正则抽出属性，不依赖浏览器/DOM。
 
 用法：
-  python3 scripts/parse/parse-channel-list.py capture/raw/channels.html --out capture/channels
-  python3 scripts/parse/parse-channel-list.py channels.html --out capture/channels \
+  python3 scripts/iptv/parse-channel-list.py capture/raw/channels.html --out capture/channels
+  python3 scripts/iptv/parse-channel-list.py channels.html --out capture/channels \
       --local-keywords "省名,省会名" --local-group 本地
 
 输出（--out 目录）：

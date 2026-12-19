@@ -3,9 +3,9 @@
 """对比官方 EPG（refetch-epg.py 的产物）与现有播放列表、以及可选的 XMLTV 节目单。
 
 用法：
-  python3 scripts/report/diff-epg.py --epg capture/epg/official-epg.json \
+  python3 scripts/epg/diff-epg.py --epg capture/epg/official-epg.json \
       --playlist /path/to/dx.txt --report capture/report/epg-diff.md
-  python3 scripts/report/diff-epg.py --epg capture/epg/official-epg.json \
+  python3 scripts/epg/diff-epg.py --epg capture/epg/official-epg.json \
       --playlist /path/to/dx.txt --xmltv /path/to/e.xml.gz --report capture/report/epg-diff.md
 
 口径：

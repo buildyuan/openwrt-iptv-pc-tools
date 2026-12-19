@@ -3,9 +3,9 @@
 """对比“抓包得到的官方频道表”与“现有播放列表”(txt 或 m3u)，输出差异报告。
 
 用法：
-  python3 scripts/report/diff-channels.py --captured capture/channels/channels.json \
+  python3 scripts/iptv/diff-channels.py --captured capture/channels/channels.json \
       --playlist /path/to/dx.txt --report capture/report/channels-diff.md
-  python3 scripts/report/diff-channels.py --captured capture/channels/channels.json \
+  python3 scripts/iptv/diff-channels.py --captured capture/channels/channels.json \
       --playlist /path/to/dx.m3u
 
 输入：

@@ -14,8 +14,8 @@
   5. 打包 tar.gz 拉回本地解析，输出结构化 JSON（含元数据）
 
 用法：
-  python3 scripts/replay/refetch-epg.py --env config/capture.env --out capture/epg
-  python3 scripts/replay/refetch-epg.py --env config/capture.env --limit 5 --out /tmp/epg_smoke
+  python3 scripts/epg/refetch-epg.py --env config/capture.env --out capture/epg
+  python3 scripts/epg/refetch-epg.py --env config/capture.env --limit 5 --out /tmp/epg_smoke
 
 退出码：0 成功 / 1 认证或接口失败 / 2 配置错误
 

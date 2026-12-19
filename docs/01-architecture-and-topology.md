@@ -15,10 +15,10 @@
 | 阶段 | 做什么 | 入口脚本 |
 |---|---|---|
 | 抓 | 在 OpenWrt 路由器上临时桥接 ITV 口与机顶盒口，抓机顶盒单播流量 | `scripts/capture/capture-ctl.py` |
-| 拆 | pcap → TCP 流重组 → HTTP 请求/响应（chunked + gzip） | `scripts/parse/parse-http.py` |
-| 解 | 频道列表页面 → 结构化频道表 JSON / m3u / txt | `scripts/parse/parse-channel-list.py` |
-| 重放 | 用抓包得到的认证参数，从路由器重放认证，刷新频道表 / 官方 EPG | `scripts/replay/refetch-channel-list.py`、`scripts/replay/refetch-epg.py` |
-| 对 | 抓取结果 vs 现有播放列表 / XMLTV，输出差异报告 | `scripts/report/diff-channels.py`、`scripts/report/diff-epg.py` |
+| 拆 | pcap → TCP 流重组 → HTTP 请求/响应（chunked + gzip） | `scripts/capture/parse-http.py` |
+| 解 | 频道列表页面 → 结构化频道表 JSON / m3u / txt | `scripts/iptv/parse-channel-list.py` |
+| 重放 | 用抓包得到的认证参数，从路由器重放认证，刷新频道表 / 官方 EPG | `scripts/iptv/refetch-channel-list.py`、`scripts/epg/refetch-epg.py` |
+| 对 | 抓取结果 vs 现有播放列表 / XMLTV，输出差异报告 | `scripts/iptv/diff-channels.py`、`scripts/epg/diff-epg.py` |
 
 ## 2. 拓扑与两种模式
 
@@ -75,7 +75,7 @@ ip rule add to <EPG节点IP> lookup 100 priority 999     # 走 br-itv；用完�
         │
         ├─ refetch-channel-list.py（重放认证，刷新同一份数据，可做前后 diff）
         ├─ refetch-epg.py（重放认证 → 直播频道列表 + channelProgData → official-epg.json）
-        └─ report/diff-channels.py、diff-epg.py → Markdown 差异报告
+        └─ scripts/iptv/diff-channels.py、scripts/epg/diff-epg.py → Markdown 差异报告
 ```
 
 ## 4. 认证参数从哪来、到哪去

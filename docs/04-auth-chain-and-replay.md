@@ -61,7 +61,7 @@
 
 ## 3. 重放原理与约束
 
-`scripts/replay/refetch-channel-list.py` 与 `refetch-epg.py` 做同一件事的前半段：
+`scripts/iptv/refetch-channel-list.py` 与 `refetch-epg.py` 做同一件事的前半段：
 
 1. 在路由器上加临时规则：`ip rule add to <epg.node IP> lookup <ITV_TABLE> priority <EPG_RULE_PRIO>`；
    - EPG 节点在 ITV 专网内；表 `100` 的默认路由由 `itv` 接口写入；

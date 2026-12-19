@@ -12,8 +12,8 @@
   4. gzip 经 SSH 拉回本地，解析为结构化频道表并写 m3u/txt；与上次结果做差异对比
 
 用法：
-  python3 scripts/replay/refetch-channel-list.py --env config/capture.env
-  python3 scripts/replay/refetch-channel-list.py --env config/capture.env --out capture/channels --save-html capture/raw/channels.html
+  python3 scripts/iptv/refetch-channel-list.py --env config/capture.env
+  python3 scripts/iptv/refetch-channel-list.py --env config/capture.env --out capture/channels --save-html capture/raw/channels.html
 
 退出码：0 成功 / 1 认证或请求失败 / 2 配置或环境错误
 
@@ -44,7 +44,7 @@ def _load(rel, name):
 
 
 router = _load("scripts/lib/router-ssh.py", "router_ssh")
-chanmod = _load("scripts/parse/parse-channel-list.py", "parse_channel_list")
+chanmod = _load("scripts/iptv/parse-channel-list.py", "parse_channel_list")
 
 REMOTE_TMP = ["/tmp/rf_auth.html", "/tmp/rf_list.html", "/tmp/rf_cj.txt", "/tmp/rf_run.sh"]
 

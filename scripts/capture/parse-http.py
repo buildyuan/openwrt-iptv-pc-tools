@@ -7,9 +7,9 @@
 恰恰藏着频道表与节目单。本脚本自己做 TCP 流重组与 HTTP 消息切分。
 
 用法：
-  python3 scripts/parse/parse-http.py capture/pcap/capture_0.pcap capture/pcap/capture_1.pcap \
+  python3 scripts/capture/parse-http.py capture/pcap/capture_0.pcap capture/pcap/capture_1.pcap \
       --out capture/http
-  python3 scripts/parse/parse-http.py capture/pcap/*.pcap --ports 8082,33200 --out capture/http
+  python3 scripts/capture/parse-http.py capture/pcap/*.pcap --ports 8082,33200 --out capture/http
 
 输出（--out 目录）：
   r_<server_ip>_<port>_<clientport>_<nn>.txt|.bin   每个响应正文（已解 chunked / gzip）
