@@ -1,16 +1,41 @@
 {
-  "drop_names": ["占位购物台"],
+  "drop_names": [
+    "占位购物台"
+  ],
   "drop_groups": [],
-  "group_rename": {"占位旧分组": "占位新分组"},
-  "group_order": ["分组一", "分组二", "分组三"],
-  "rename": {"占位旧频道名": "占位新频道名"},
-  "address_names": {"239.0.0.1:5140": "占位频道名"},
-  "merge_4k": {"占位频道名": "占位频道名4K"},
-  "extra_backup": {"占位频道名": "rtp://239.0.0.2:5140"},
-  "tvg_aliases": {"占位频道名": "占位EPG匹配名"},
-  "replay_overrides": {"占位频道名": "rtsp://192.0.2.10/PLTV/placeholder/index.smil"},
-  "replay_by_address": {"239.0.0.1:5140": "rtsp://192.0.2.10/PLTV/placeholder/index.smil"},
+  "group_rename": {
+    "占位旧分组": "占位新分组"
+  },
+  "group_order": [
+    "分组一",
+    "分组二",
+    "分组三"
+  ],
+  "rename": {
+    "占位旧频道名": "占位新频道名"
+  },
+  "address_names": {
+    "239.0.0.1:5140": "占位频道名"
+  },
+  "merge_4k": {
+    "占位频道名": "占位频道名4K"
+  },
+  "extra_backup": {
+    "占位频道名": "rtp://239.0.0.2:5140"
+  },
+  "tvg_aliases": {
+    "占位频道名": "占位EPG匹配名"
+  },
+  "replay_overrides": {
+    "占位频道名": "rtsp://192.0.2.10/PLTV/placeholder/index.smil"
+  },
+  "replay_by_address": {
+    "239.0.0.1:5140": "rtsp://192.0.2.10/PLTV/placeholder/index.smil"
+  },
   "epg_url": "",
   "catchup_template": " catchup=\"default\" catchup-source=\"{url}?playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}\"",
-  "keep_pip": false
+  "keep_pip": false,
+  "baseline_group_map": {
+    "占位抓取分组": "占位基线分组"
+  }
 }

@@ -160,3 +160,16 @@ Cookie: JSESSIONID=<...>
 回看属性：`replay_overrides[频道名]` → `replay_by_address[地址]` → 同频道其它地址的 `replay_by_address` 兜底；模板默认 ` catchup="default" catchup-source="{url}?playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}"`，可用 `catchup_template` 覆盖（必须保留 `{url}` 占位）。没有回看源则不写 catchup 属性。
 
 输出默认落在 `capture/playlist/dx.txt` 与 `dx.m3u`（`--basename` 可改前缀，`--out-dir` 可改目录）；均为运行时产物，不入库。
+
+### 3.1 基线增量模式（方案 B：`--baseline-dir`）
+
+定时更新已有播放列表时使用：`--baseline-dir <dir>` 读取该目录下的 `<basename>.txt` 与 `<basename>.m3u` 作为基线（如 Gitee 仓库上现有 dx.txt/dx.m3u），清洗后的抓取表只做增量：
+
+- 抓取表清洗出与基线同名的频道：**基线地址与顺序全部保留**，仅补充抓取表中新出现的地址（`extra_backup` 对应地址插到第 2 位，其余追加到末尾）；
+- 基线有而抓取表没有的频道原样保留（如本地台、第三方汇总源）；
+- 抓取表中的新官方频道追加到对应分组，分组名经 `baseline_group_map`（抓取分组 → 基线分组）映射；
+- 同一抓取条目下各地址经 `address_names` 指向不同频道名时会按地址拆成多个频道块（例如同一原始名在官方表里分属两个频道）；
+- m3u 沿用基线每个地址的 catchup-source 与频道的 tvg-name；新地址回退到同频道已有回看源（或 `replay_*` 规则）；
+- 调用方应加安全闸：输出频道数/地址数不得少于基线，且不得异常暴增。
+
+按地址钉名时，若同一原始频道名下的多个地址被映射到不同名称，会按地址拆分为多个频道块并保序输出。
