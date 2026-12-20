@@ -19,7 +19,9 @@
 
 注意：
   * 输出已去掉带令牌的 URL（只保留 multicast 与 timeshift 布尔标记）；
-  * 分组关键词只是展示用，按你的频道命名习惯用 --local-keywords 调整即可。"""
+  * 分组关键词只是展示用，按你的频道命名习惯用 --local-keywords 调整即可。
+
+退出码：0 成功 / 1 输入文件或解析失败 / 2 参数错误。"""
 import argparse
 import collections
 import json

@@ -22,6 +22,16 @@
 - **共享代码**：`scripts/lib/router-ssh.py`（SSH、配置解析）由各脚本用 `importlib.util.spec_from_file_location` 加载；`parse-channel-list.py` 作为模块被 `refetch-channel-list.py` 复用（`parse_channels()` / `sanitize()` / `write_outputs()`）。
 - **脚本头部**：每个脚本有一行 `#!/usr/bin/env python3`、`# -*- coding: utf-8 -*-`、docstring（原理、用法、退出码、注意）。
 
+### 1.1 与 buildyuan/iptv 的上下游关系（同源文件，必须同步）
+
+![脚本与配置模板上下游关系](docs/images/script-upstream-downstream.svg)
+
+- **上游源码**：本仓的 `scripts/iptv/parse-channel-list.py`、`scripts/iptv/build-playlist.py` 与 `config/playlist-rules.example.json`、`config/stb-auth-params.example.json`。
+- **部署副本**：`buildyuan/iptv` 仓库的 `router-scripts/playlist/` 同名脚本与 `config/` 同名模板，供 OpenWrt 路由器独立运行（无 git，必须自包含，不能删除）。
+- **同步规则**：修改任一处必须同步另一处。两份脚本除用法示例路径（`scripts/iptv/...` ↔ `router-scripts/playlist/...`）外保持一致（路径归一后 `diff` 应为空）；两份配置模板保持字节一致。只改本仓不改 `buildyuan/iptv`（或反之）都视为未完成。
+- **范围**：只有上列 2 个脚本 + 2 个模板同源；本仓的 `scripts/capture/`、`scripts/epg/`、`scripts/iptv/refetch-channel-list.py`、`scripts/iptv/diff-channels.py`、`scripts/lib/` 仅在本仓，`buildyuan/iptv` 的 `router/`、`install/` 脚本仅在该仓。
+- 维护顺序：先改上游（本仓）→ 同步副本到 `buildyuan/iptv` → 按该仓 `docs/00-router-ops.md` §6.3 部署到路由器 `/etc/iptv`。
+
 ## 2. 脚本职责表
 
 | 脚本 | 运行方 | 输入 | 输出 | 副作用 | 退出码 |
