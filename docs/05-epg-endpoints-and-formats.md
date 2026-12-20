@@ -154,8 +154,8 @@ Cookie: JSESSIONID=<...>
 5. 同组同名合并（保留首次出现位置，地址去重追加）；
 6. `extra_backup`：`{频道名: 地址}` 备用源插到地址表第 2 位（已存在则跳过）；
 7. `drop_names` / `drop_groups` 过滤，`group_rename` 合并分组，`group_order` 排序；
-8. 写 `dx.txt`：`分组,#genre#` 行 + 每条地址一行 `名称,rtp://ip:port`（CRLF）；
-9. 以 `dx.txt` 为准重建 `dx.m3u`：`#EXTM3U`（`epg_url` 非空时带 `x-tvg-url`） + `#EXTINF:-1 tvg-name="<tvg_aliases 或显示名>" group-title="<分组>"[catchup 属性],<显示名>` + 地址行（CRLF）。
+8. 写 `dx.txt`：`分组,#genre#` 行 + 每条地址一行 `名称,rtp://ip:port`（LF）；
+9. 以 `dx.txt` 为准重建 `dx.m3u`：`#EXTM3U`（`epg_url` 非空时带 `x-tvg-url`） + `#EXTINF:-1 tvg-name="<tvg_aliases 或显示名>" group-title="<分组>"[catchup 属性],<显示名>` + 地址行（LF）。
 
 回看属性：`replay_overrides[频道名]` → `replay_by_address[地址]` → 同频道其它地址的 `replay_by_address` 兜底；模板默认 ` catchup="default" catchup-source="{url}?playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}"`，可用 `catchup_template` 覆盖（必须保留 `{url}` 占位）。没有回看源则不写 catchup 属性。
 

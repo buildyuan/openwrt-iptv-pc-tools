@@ -45,8 +45,8 @@
   5. 同组同名合并：保留首次出现位置，地址去重追加；
   6. extra_backup：备用源插到第 2 位；
   7. drop_names / drop_groups 过滤，group_rename 合并分组，按 group_order 排序；
-  8. 写 dx.txt（`分组,#genre#` + `名称,地址`，CRLF）；
-  9. 以 dx.txt 的频道/地址/顺序为准重建 dx.m3u（CRLF，带可选 catchup-source 回看模板）。
+  8. 写 dx.txt（`分组,#genre#` + `名称,地址`，LF）；
+  9. 以 dx.txt 的频道/地址/顺序为准重建 dx.m3u（LF，带可选 catchup-source 回看模板）。
 
 回看 URL 的选择顺序：replay_overrides[频道名] → replay_by_address[当前地址] →
 同频道其它地址的 replay_by_address（兜底）；都没有则该条不写 catchup 属性。
@@ -298,7 +298,7 @@ def write_txt(path, out_groups):
                 lines.append(f"{name},{a}")
                 n_addr += 1
             n_ch += 1
-    with open(path, "w", encoding="utf-8", newline="\r\n") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines))
     return n_ch, n_addr
 
@@ -467,7 +467,7 @@ def write_m3u(path, out_groups, rules, epg_url, base_info=None):
                 lines.append(a)
                 n_addr += 1
             n_ch += 1
-    with open(path, "w", encoding="utf-8", newline="\r\n") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     return n_ch, n_addr, n_catchup
 

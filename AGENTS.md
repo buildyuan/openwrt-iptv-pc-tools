@@ -31,7 +31,7 @@
 | `scripts/capture/parse-http.py` | 电脑 | `pcap...`、`--ports`、`--out` | `r_*.txt/.bin`、`q_*.txt`、`index.txt`、`summary.txt` | 只写 `--out` 目录 | 0 |
 | `scripts/iptv/parse-channel-list.py` | 电脑 | 频道列表 HTML（或作为模块被调用） | `channels.json`、`channels-all.m3u`、`channels-main.m3u`、`channels-main.txt` | 只写 `--out` 目录 | 0 / 1 未解析到频道 |
 | `scripts/iptv/refetch-channel-list.py` | 电脑 → SSH 路由器 | `--env`、`--params`（默认 `AUTH_PARAMS`）、`--out`、`--save-html` | 同上（覆盖到 `--out`）；与旧 `channels.json` 做新增/消失 diff | 路由器：临时 `ip rule add ... table ITV_TABLE`（trap 删除）、`wget` 访问 EPG、`/tmp/rf_*` 临时文件（结束时删） | 0 / 1 认证或拉取失败 / 2 配置错误 |
-| `scripts/iptv/build-playlist.py` | 电脑 | `--channels channels.json`、`--rules`（可选）、`--out-dir`、`--basename`、`--include-pip`、`--baseline-dir`（方案 B 增量） | `dx.txt`、`dx.m3u`（同目录，CRLF） | 只写 `--out-dir`；`--baseline-dir` 时读入目录内 `<basename>.txt/.m3u` | 0 / 1 输入错误 / 2 规则或参数错误 |
+| `scripts/iptv/build-playlist.py` | 电脑 | `--channels channels.json`、`--rules`（可选）、`--out-dir`、`--basename`、`--include-pip`、`--baseline-dir`（方案 B 增量） | `dx.txt`、`dx.m3u`（同目录，LF） | 只写 `--out-dir`；`--baseline-dir` 时读入目录内 `<basename>.txt/.m3u` | 0 / 1 输入错误 / 2 规则或参数错误 |
 | `scripts/epg/refetch-epg.py` | 电脑 → SSH 路由器 | `--env`、`--params`、`--out`、`--limit`（冒烟） | `official-epg.json` | 同上的临时规则；`/tmp/epg_rf*`（结束时删）；路由器上循环 `wget` N 次（N≈百余） | 0 / 1 / 2 |
 | `scripts/iptv/diff-channels.py` | 电脑 | `--captured channels.json`、`--playlist txt|m3u`、`--report` | 终端摘要或 Markdown 报告 | 只写 `--report` | 0 |
 | `scripts/epg/diff-epg.py` | 电脑 | `--epg official-epg.json`、`--playlist`、可选 `--xmltv`、`--alias`、`--report` | 同上 | 只写 `--report` | 0 |
@@ -58,7 +58,7 @@
 
 - **`capture/channels/channels.json`**：数组；每项 `{number, name, channel_id, multicast, is_hd, timeshift, timeshift_len, has_timeshift_url, pip, group}`；**不得**包含 `TimeShiftURL` 或任何 Token。
 - **`capture/epg/official-epg.json`**：对象；顶层 `{fetched_at, partial, channel_total, fetched_channels, channels_with_programs, total_programs, days[], channels[]}`；每个 channel：`{index, name, channel_id, definition, sort, program_count, query_end, programs[]}`；program：`{name, start, end, day, id, code, type}`。`--limit` 时 `partial=true`。
-- **`capture/playlist/dx.txt`**：`分组,#genre#` 行 + 每条地址一行 `名称,rtp://ip:port`（CRLF）；**`dx.m3u`** 以 txt 的频道/地址/顺序为准重建：`#EXTM3U` + `#EXTINF:-1 tvg-name="..." group-title="..."[ catchup="default" catchup-source="<rtsp>?playseek=..."] ,显示名` + 地址行（CRLF）。`--baseline-dir` 模式下输出会保留基线独有频道/地址/顺序，m3u 继承基线 catchup-source/tvg-name。
+- **`capture/playlist/dx.txt`**：`分组,#genre#` 行 + 每条地址一行 `名称,rtp://ip:port`（LF）；**`dx.m3u`** 以 txt 的频道/地址/顺序为准重建：`#EXTM3U` + `#EXTINF:-1 tvg-name="..." group-title="..."[ catchup="default" catchup-source="<rtsp>?playseek=..."] ,显示名` + 地址行（LF）。`--baseline-dir` 模式下输出会保留基线独有频道/地址/顺序，m3u 继承基线 catchup-source/tvg-name。
 - **`capture/http/index.txt`**：`文件名 | 状态行 | content-type | 编码 | raw字节 | 解码字节 | 请求方法 | 请求路径 | 片段`。第 k 响应与第 k 请求的配对不可全信（keep-alive 错位），按正文内容找。
 - **`capture/http/` 文件命名**：`r_<server_ip_下划线>_<serverport>_<clientport>_<nn>.txt|.bin`、`q_<client_ip_下划线>_<sport>_<serverport>_<nn>.txt`。
 
