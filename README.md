@@ -1,4 +1,4 @@
-# openwrt-iptv-epg-capture
+# openwrt-iptv-pc-tools
 
 **在 OpenWrt 路由器上抓取 / 重放运营商 IPTV 的机顶盒认证、官方频道表与 EPG 节目单：抓包网桥、pcap→HTTP 解析、认证重放、差异报告一站式的脱敏工具集。**
 
@@ -42,7 +42,7 @@
 ## 2. 目录结构
 
 ```
-openwrt-iptv-epg-capture/
+openwrt-iptv-pc-tools/
 ├── README.md                  · 本文件（面向人）
 ├── AGENTS.md                  · 给 AI 助手的执行卡（约定、职责、输入输出、扩展规则）
 ├── LICENSE                    · MIT
@@ -103,8 +103,8 @@ openwrt-iptv-epg-capture/
 ## 4. 安装
 
 ```bash
-git clone <你的仓库地址> openwrt-iptv-epg-capture
-cd openwrt-iptv-epg-capture
+git clone <你的仓库地址> openwrt-iptv-pc-tools
+cd openwrt-iptv-pc-tools
 python3 -m pip install -r requirements.txt
 
 cp config/capture.env.example config/capture.env

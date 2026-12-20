@@ -7,7 +7,7 @@
 ## 0. 环境
 
 ```bash
-git clone <your-repo-url> openwrt-iptv-epg-capture && cd openwrt-iptv-epg-capture
+git clone <your-repo-url> openwrt-iptv-pc-tools && cd openwrt-iptv-pc-tools
 python3 -m pip install -r requirements.txt
 cp config/capture.env.example config/capture.env
 # 按实际环境编辑 config/capture.env（路由器地址、SSH 私钥、STB_MAC、各网口名…）
