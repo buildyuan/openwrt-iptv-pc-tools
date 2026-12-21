@@ -209,8 +209,11 @@ python3 scripts/epg/diff-epg.py --epg capture/epg/official-epg.json \
 
 ## 9. 相关仓库
 
+- `buildyuan/iptv`：成都电信 IPTV 组播列表（`dx.m3u` / `dx.txt`）。本仓库是其上游源码：`scripts/iptv/parse-channel-list.py`、`scripts/iptv/build-playlist.py` 与 `config/{playlist-rules,stb-auth-params}.example.json` 在 `buildyuan/iptv` 的 `router-scripts/playlist/` 与 `config/` 有同源部署副本，改一处必须同步另一处
 - `openwrt-iptv-playbook`：OpenWrt IPTV 组播隔离与回看实战（独立网桥隔离 iTV 口、IPoE 获取地址、RTSP 回看路由自动跟随 DHCP 网关）——**本仓库的前置部署**
 - `redmi-ax6-openwrt`：红米 AX6（RA69，高通 IPQ8071A）刷入 OpenWrt 24.10.8 的可断点续跑工具包
+
+![脚本与配置模板上下游关系](docs/images/script-upstream-downstream.svg)
 
 ## 10. 脱敏与合规
 
