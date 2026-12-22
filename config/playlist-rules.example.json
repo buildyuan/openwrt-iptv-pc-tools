@@ -32,7 +32,16 @@
   "replay_by_address": {
     "239.0.0.1:5140": "rtsp://192.0.2.10/PLTV/placeholder/index.smil"
   },
-  "epg_url": "",
+  "epg_url": "https://epg.example.invalid/epg.xml.gz",
+  "epg_lookup": true,
+  "epg_aliases": {
+    "占位频道名": "占位EPG频道ID或名称"
+  },
+  "logo_provider": "https://logo.example.invalid/{name|uppercase}.png",
+  "logo_index_url": "https://api.example.invalid/logo-tree.json",
+  "logo_names": {
+    "占位频道名": "占位台标名"
+  },
   "catchup_template": " catchup=\"default\" catchup-source=\"{url}?playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}\"",
   "keep_pip": false,
   "baseline_group_map": {

@@ -14,6 +14,10 @@
 基线增量模式（方案 B，推荐用于定时更新已有播放列表）：
   python3 scripts/iptv/build-playlist.py --channels capture/channels/channels.json \
       --rules config/playlist-rules.json --baseline-dir <含 dx.txt/dx.m3u 的目录> --out-dir capture/playlist
+  # 离线复用本地 EPG / 台标清单（在线时默认从 rules.epg_url / rules.logo_index_url 拉取）：
+  python3 scripts/iptv/build-playlist.py --channels capture/channels/channels.json \
+      --rules config/playlist-rules.json --baseline-dir base --out-dir out \
+      --epg-file epg.gz --logo-index-file logo-tree.json
 
   以 --baseline-dir 下的 dx.txt/dx.m3u 为基线：清洗抓取表得到的同名频道只做增量补充
   （基线已有地址与顺序全部保留，抓取表中新出现的地址按 extra_backup 规则插第 2 位否则追加）；
@@ -33,6 +37,11 @@
   replay_overrides   {频道名: rtsp URL} 按频道指定回看源（对全部地址生效）
   replay_by_address  {地址: rtsp URL}   按组播地址指定回看源
   epg_url            str          非空则 m3u 头部写 #EXTM3U x-tvg-url="..."
+  epg_lookup         bool         是否按 EPG 生成 tvg-id/tvg-logo（默认 true；无 epg_url/--epg-file 时跳过）
+  epg_aliases        {显示名或tvg-name: EPG id或display-name} 仅用于 EPG 匹配，不改写 tvg-name
+  logo_provider      str          台标 URL 模板，支持 {name}/{name|uppercase}/{name|lowercase}（值会 URL 编码）
+  logo_index_url     str          可选台标清单 JSON（Gitee git tree 或 ["X.png", ...]），用于只写存在的台标
+  logo_names         {显示名或tvg-name: 台标名} 指定 logo_provider 使用的台标名
   catchup_template   str          回看属性模板（必须含 {url} 占位）
   keep_pip           bool         是否保留“画中画”频道（默认 false）
   baseline_group_map {抓取分组: 基线分组} 基线模式下新增官方频道的分组映射
@@ -46,7 +55,10 @@
   6. extra_backup：备用源插到第 2 位；
   7. drop_names / drop_groups 过滤，group_rename 合并分组，按 group_order 排序；
   8. 写 dx.txt（`分组,#genre#` + `名称,地址`，LF）；
-  9. 以 dx.txt 的频道/地址/顺序为准重建 dx.m3u（LF，带可选 catchup-source 回看模板）。
+  9. 以 dx.txt 的频道/地址/顺序为准重建 dx.m3u（LF，带可选 tvg-id/tvg-logo 与 catchup-source 回看模板）。
+     tvg-id 来自 EPG 精确匹配（epg_aliases 仅作补充）；tvg-logo 优先 EPG icon，其次 logo_provider
+     按候选名渲染，配置 logo_index_url/--logo-index-file 时只写清单中存在的台标；无回看地址的频道
+     不写任何 catchup 属性（不写空 catchup="" / catchup-source=""）。
 
 回看 URL 的选择顺序：replay_overrides[频道名] → replay_by_address[当前地址] →
 同频道其它地址的 replay_by_address（兜底）；都没有则该条不写 catchup 属性。
@@ -59,10 +71,15 @@
   * 输出为运行时产物（默认 capture/playlist/），不入库。"""
 import argparse
 import collections
+import gzip
+import io
 import json
 import os
 import re
 import sys
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
 
 DEFAULT_CATCHUP = (
     ' catchup="default" catchup-source="'
@@ -73,8 +90,12 @@ KNOWN_RULES = {
     "drop_names", "drop_groups", "group_rename", "group_order", "rename",
     "address_names", "merge_4k", "extra_backup", "tvg_aliases",
     "replay_overrides", "replay_by_address", "epg_url", "catchup_template",
-    "keep_pip", "baseline_group_map",
+    "keep_pip", "baseline_group_map", "epg_lookup", "epg_aliases",
+    "logo_provider", "logo_index_url", "logo_names",
 }
+
+HTTP_TIMEOUT = 15
+MAX_FETCH_BYTES = 64 * 1024 * 1024
 
 
 def die(msg, code):
@@ -333,8 +354,8 @@ def parse_baseline_txt(path):
 
 
 def parse_baseline_m3u(path):
-    """解析基线 dx.m3u：header / 每个显示名的 tvg-name / (显示名, 地址) -> 回看 smil URL。"""
-    info = {"header": "#EXTM3U", "tvg": {}, "catchup": {}}
+    """解析基线 dx.m3u：header / tvg-name / tvg-id / tvg-logo / (显示名, 地址) -> 回看 smil URL。"""
+    info = {"header": "#EXTM3U", "tvg": {}, "ids": {}, "logos": {}, "catchup": {}}
     if not os.path.exists(path):
         print(f"[WARN] 基线 m3u 不存在，跳过回看/tvg 继承: {path}", file=sys.stderr)
         return info
@@ -350,6 +371,12 @@ def parse_baseline_m3u(path):
                 continue
             m = re.search(r'tvg-name="([^"]*)"', t)
             info["tvg"][display] = m.group(1) if m else display
+            m = re.search(r'tvg-id="([^"]*)"', t)
+            if m and m.group(1).strip():
+                info["ids"][display] = m.group(1).strip()
+            m = re.search(r'tvg-logo="([^"]*)"', t)
+            if m and m.group(1).strip():
+                info["logos"][display] = m.group(1).strip()
             cm = re.search(r'catchup-source="([^"]*)"', t)
             smil = cm.group(1).split("?", 1)[0] if cm else ""
             cur = (display, smil)
@@ -424,7 +451,183 @@ def merge_with_baseline(base_groups, cap_groups, rules, log):
     return merged
 
 
-def write_m3u(path, out_groups, rules, epg_url, base_info=None):
+def warn(msg):
+    print(f"[WARN] {msg}", file=sys.stderr)
+
+
+def attr_value(value):
+    return str(value).replace('"', "&quot;")
+
+
+def fetch_bytes(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "mytv-playlist-builder/1.0"})
+    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+        data = resp.read(MAX_FETCH_BYTES + 1)
+    if len(data) > MAX_FETCH_BYTES:
+        raise ValueError("response too large")
+    return data
+
+
+def parse_epg_lookup(data):
+    """XMLTV（XML 或 gzip）-> ({key_lower: {id, names, icon}}, 频道数)。
+
+    流式扫描全文件，<programme> 解析完立即 clear()，只保留 <channel> 元数据，
+    避免在低配路由器上把整份节目单树读进内存。
+    """
+    if data[:2] == b"\x1f\x8b":
+        stream = gzip.GzipFile(fileobj=io.BytesIO(data))
+    else:
+        stream = io.BytesIO(data)
+    lookup = {}
+    count = 0
+    try:
+        for _event, elem in ET.iterparse(stream, events=("end",)):
+            tag = elem.tag.rsplit("}", 1)[-1]
+            if tag == "channel":
+                cid = (elem.get("id") or "").strip()
+                names, icon = [], ""
+                for child in elem:
+                    ctag = child.tag.rsplit("}", 1)[-1]
+                    if ctag == "display-name":
+                        text = (child.text or "").strip()
+                        if text and text not in names:
+                            names.append(text)
+                    elif ctag in ("icon", "logo") and not icon:
+                        src = (child.get("src") or "").strip()
+                        if src:
+                            icon = src
+                if names:
+                    rec = {"id": cid, "names": names, "icon": icon}
+                    for k in [cid] + names:
+                        if k:
+                            lookup.setdefault(k.lower(), rec)
+                    count += 1
+                elem.clear()
+            elif tag == "programme":
+                elem.clear()
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
+    return lookup, count
+
+
+def load_epg_lookup(epg_file, epg_url):
+    try:
+        if epg_file:
+            with open(epg_file, "rb") as f:
+                data = f.read()
+        elif epg_url:
+            data = fetch_bytes(epg_url)
+        else:
+            return None
+        lookup, count = parse_epg_lookup(data)
+        if not lookup:
+            warn("EPG 中没有可用 <channel>，跳过 tvg-id/tvg-logo 生成")
+            return None
+        print(f"EPG_LOADED channels={count} keys={len(lookup)}")
+        return lookup
+    except Exception as e:
+        warn(f"EPG 读取/解析失败，保留基线 tvg-id/tvg-logo: {e}")
+        return None
+
+
+def load_logo_index(index_file, index_url):
+    """台标清单 -> 大写文件名集合（不含 .png）；支持 Gitee git tree JSON 或字符串/对象数组。"""
+    try:
+        if index_file:
+            with open(index_file, encoding="utf-8") as f:
+                data = json.load(f)
+        elif index_url:
+            data = json.loads(fetch_bytes(index_url).decode("utf-8"))
+        else:
+            return None
+        items = []
+        if isinstance(data, dict) and isinstance(data.get("tree"), list):
+            items = [x.get("path", "") for x in data["tree"] if isinstance(x, dict)]
+        elif isinstance(data, list):
+            for x in data:
+                if isinstance(x, str):
+                    items.append(x)
+                elif isinstance(x, dict):
+                    items.append(x.get("name") or x.get("path") or "")
+        names = set()
+        for p in items:
+            base = str(p).replace("\\", "/").rsplit("/", 1)[-1].strip()
+            if base.lower().endswith(".png"):
+                base = base[:-4]
+            if base:
+                names.add(base.upper())
+        if not names:
+            warn("台标清单为空")
+            return None
+        print(f"LOGO_INDEX_LOADED names={len(names)}")
+        return names
+    except Exception as e:
+        warn(f"台标清单读取失败: {e}")
+        return None
+
+
+def render_logo_url(template, name):
+    def enc(v):
+        return urllib.parse.quote(v, safe="")
+    out = template.replace("{name|uppercase}", enc(name.upper()))
+    out = out.replace("{name|lowercase}", enc(name.lower()))
+    out = out.replace("{name}", enc(name))
+    return out
+
+
+def match_epg(epg_lookup, name, tvg, aliases):
+    if not epg_lookup:
+        return None
+    seen = set()
+    for k in (aliases.get(name), aliases.get(tvg), tvg, name):
+        if not k:
+            continue
+        kl = str(k).strip().lower()
+        if not kl or kl in seen:
+            continue
+        seen.add(kl)
+        rec = epg_lookup.get(kl)
+        if rec:
+            return rec
+    return None
+
+
+def resolve_logo(name, tvg, epg_rec, rules, logo_index, base_logo):
+    if epg_rec and epg_rec.get("icon"):
+        return epg_rec["icon"]
+    provider = (rules.get("logo_provider") or "").strip()
+    if not provider:
+        return base_logo or ""
+    logo_names = rules.get("logo_names") or {}
+    cands = []
+
+    def add(v):
+        v = (v or "").strip()
+        if v and v.upper() not in [c.upper() for c in cands]:
+            cands.append(v)
+
+    add(logo_names.get(name))
+    add(logo_names.get(tvg))
+    add(name)
+    add(tvg)
+    if epg_rec:
+        for n in epg_rec.get("names", []):
+            add(n)
+    if logo_index is not None:
+        for c in cands:
+            if c.upper() in logo_index:
+                return render_logo_url(provider, c)
+        return base_logo or ""
+    explicit = logo_names.get(name) or logo_names.get(tvg)
+    if explicit:
+        return render_logo_url(provider, explicit)
+    return render_logo_url(provider, name)
+
+
+def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None, logo_index=None):
     if epg_url:
         header = f'#EXTM3U x-tvg-url="{epg_url}"'
     elif base_info and base_info.get("header"):
@@ -437,20 +640,29 @@ def write_m3u(path, out_groups, rules, epg_url, base_info=None):
         key(k): v for k, v in (rules.get("replay_by_address") or {}).items() if v
     }
     tvg_aliases = rules.get("tvg_aliases") or {}
+    epg_aliases = rules.get("epg_aliases") or {}
     base_tvg = (base_info or {}).get("tvg") or {}
+    base_ids = (base_info or {}).get("ids") or {}
+    base_logos = (base_info or {}).get("logos") or {}
     base_catch = (base_info or {}).get("catchup") or {}
     base_channel_smil = {}
     for (nm, _a), url in base_catch.items():
         base_channel_smil.setdefault(nm, url)
     lines = [header]
-    n_ch = n_addr = n_catchup = 0
+    n_ch = n_addr = n_catchup = n_id = n_logo = n_no_catchup = 0
     for g, blocks in out_groups.items():
         for name, addrs in blocks:
             tvg = base_tvg.get(name) or tvg_aliases.get(name) or name
+            epg_rec = match_epg(epg_lookup, name, tvg, epg_aliases)
+            tvg_id = (epg_rec.get("id") if epg_rec else "") or base_ids.get(name) or ""
+            logo = resolve_logo(
+                name, tvg, epg_rec, rules, logo_index, base_logos.get(name)
+            )
             fallback = (
                 base_channel_smil.get(name)
                 or next((replay_addr[key(a)] for a in addrs if key(a) in replay_addr), None)
             )
+            ch_has_catchup = False
             for a in addrs:
                 smil = (
                     base_catch.get((name, key(a)))
@@ -458,18 +670,31 @@ def write_m3u(path, out_groups, rules, epg_url, base_info=None):
                     or replay_addr.get(key(a))
                     or fallback
                 )
+                # 无回看地址：完全省略 catchup / catchup-source，绝不写空属性。
                 attr = catchup_tpl.replace("{url}", smil) if smil else ""
                 if smil:
                     n_catchup += 1
-                lines.append(
-                    f'#EXTINF:-1 tvg-name="{tvg}" group-title="{g}"{attr},{name}'
-                )
+                    ch_has_catchup = True
+                attrs = ["#EXTINF:-1"]
+                if tvg_id:
+                    attrs.append(f'tvg-id="{attr_value(tvg_id)}"')
+                attrs.append(f'tvg-name="{attr_value(tvg)}"')
+                if logo:
+                    attrs.append(f'tvg-logo="{attr_value(logo)}"')
+                attrs.append(f'group-title="{attr_value(g)}"')
+                lines.append(" ".join(attrs) + attr + "," + name)
                 lines.append(a)
                 n_addr += 1
+            if tvg_id:
+                n_id += 1
+            if logo:
+                n_logo += 1
+            if not ch_has_catchup:
+                n_no_catchup += 1
             n_ch += 1
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
-    return n_ch, n_addr, n_catchup
+    return n_ch, n_addr, n_catchup, n_id, n_logo, n_no_catchup
 
 
 def main():
@@ -484,6 +709,10 @@ def main():
     ap.add_argument("--include-pip", action="store_true", help="保留“画中画”频道（默认跳过）")
     ap.add_argument("--baseline-dir", default=None,
                     help="基线目录（含 dx.txt/dx.m3u）：启用方案 B 增量更新，保留基线独有频道")
+    ap.add_argument("--epg-file", default=None,
+                    help="本地 XMLTV（.xml 或 .xml.gz）；不传则按 rules.epg_url 联网拉取")
+    ap.add_argument("--logo-index-file", default=None,
+                    help="本地台标清单 JSON（Gitee git tree 或文件名数组）；不传则按 rules.logo_index_url 拉取")
     args = ap.parse_args()
 
     rules = load_rules(args.rules)
@@ -508,17 +737,38 @@ def main():
         base_info = parse_baseline_m3u(base_m3u)
         out_groups = merge_with_baseline(base_groups, out_groups, rules, log)
 
+    epg_lookup = None
+    if rules.get("epg_lookup", True) and (args.epg_file or epg_url):
+        epg_lookup = load_epg_lookup(args.epg_file, None if args.epg_file else epg_url)
+
+    logo_index = None
+    logo_provider = (rules.get("logo_provider") or "").strip()
+    logo_index_file = args.logo_index_file
+    logo_index_url = rules.get("logo_index_url") or ""
+    if logo_provider and (logo_index_file or logo_index_url):
+        logo_index = load_logo_index(
+            logo_index_file, None if logo_index_file else logo_index_url
+        )
+        if logo_index is None:
+            logo_index = set()
+            warn("台标清单不可用，本次仅保留基线 tvg-logo")
+
     os.makedirs(args.out_dir, exist_ok=True)
     txt_path = os.path.join(args.out_dir, args.basename + ".txt")
     m3u_path = os.path.join(args.out_dir, args.basename + ".m3u")
     n_ch, n_addr = write_txt(txt_path, out_groups)
-    m_ch, m_addr, n_catchup = write_m3u(m3u_path, out_groups, rules, epg_url, base_info)
+    m_ch, m_addr, n_catchup, n_id, n_logo, n_no_catchup = write_m3u(
+        m3u_path, out_groups, rules, epg_url, base_info, epg_lookup, logo_index
+    )
 
     for line in log:
         print("  " + line)
     print(f"CHANNELS={n_ch} ADDRS={n_addr} GROUPS={len(out_groups)}")
     print(f"TXT_OK {txt_path}")
-    print(f"M3U_OK {m3u_path} channels={m_ch} addrs={m_addr} catchup={n_catchup}")
+    print(
+        f"M3U_OK {m3u_path} channels={m_ch} addrs={m_addr} catchup={n_catchup} "
+        f"no_catchup_channels={n_no_catchup} tvg_id={n_id} tvg_logo={n_logo}"
+    )
     print("DONE")
 
 
