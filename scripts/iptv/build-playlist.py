@@ -43,6 +43,9 @@
   logo_index_url     str          可选台标清单 JSON（Gitee git tree 或 ["X.png", ...]），用于只写存在的台标
   logo_names         {显示名或tvg-name: 台标名} 指定 logo_provider 使用的台标名
   catchup_template   str          回看属性模板（必须含 {url} 占位）
+  m3u_addr_template  str          仅 dx.m3u 地址行模板，含 {addr} 占位（如 rtp2httpd/udpxy 单播地址
+                                   http://<ROUTER_LAN_IP>:5140/rtp/{addr}?fcc=<FCC_IP>:8027&fcc-type=huawei）；
+                                  dx.txt 始终输出 rtp:// 组播地址作为兜底，留空则不转换
   keep_pip           bool         是否保留“画中画”频道（默认 false）
   baseline_group_map {抓取分组: 基线分组} 基线模式下新增官方频道的分组映射
 
@@ -90,7 +93,7 @@ KNOWN_RULES = {
     "drop_names", "drop_groups", "group_rename", "group_order", "rename",
     "address_names", "merge_4k", "extra_backup", "tvg_aliases",
     "replay_overrides", "replay_by_address", "epg_url", "catchup_template",
-    "keep_pip", "baseline_group_map", "epg_lookup", "epg_aliases",
+    "m3u_addr_template", "keep_pip", "baseline_group_map", "epg_lookup", "epg_aliases",
     "logo_provider", "logo_index_url", "logo_names",
 }
 
@@ -104,8 +107,21 @@ def die(msg, code):
 
 
 def key(addr):
-    """地址归一：去掉 rtp:// 前缀与空白，用于比较/匹配。"""
-    return re.sub(r"^rtp://", "", (addr or "").strip(), flags=re.I)
+    """地址归一：rtp:// 去前缀；rtp2httpd/udpxy 单播地址还原为 IP:端口，用于比较/匹配。"""
+    a = (addr or "").strip().lstrip("\ufeff")
+    m = re.match(r"^https?://[^/]+/rtp/(\d+\.\d+\.\d+\.\d+:\d+)", a, re.I)
+    if m:
+        return m.group(1)
+    return re.sub(r"^rtp://", "", a, flags=re.I)
+
+
+def m3u_addr(addr, template):
+    """按模板把 rtp:// 组播地址转为单播地址；非组播或模板为空时原样返回。"""
+    tpl = (template or "").strip()
+    a = (addr or "").strip()
+    if not tpl or not re.match(r"^rtp://\d+\.\d+\.\d+\.\d+:\d+$", a, re.I):
+        return a
+    return tpl.replace("{addr}", a[6:])
 
 
 def full_addr(addr):
@@ -635,6 +651,7 @@ def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None,
     else:
         header = "#EXTM3U"
     catchup_tpl = rules.get("catchup_template") or DEFAULT_CATCHUP
+    addr_tpl = rules.get("m3u_addr_template") or ""
     replay_over = rules.get("replay_overrides") or {}
     replay_addr = {
         key(k): v for k, v in (rules.get("replay_by_address") or {}).items() if v
@@ -683,7 +700,8 @@ def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None,
                     attrs.append(f'tvg-logo="{attr_value(logo)}"')
                 attrs.append(f'group-title="{attr_value(g)}"')
                 lines.append(" ".join(attrs) + attr + "," + name)
-                lines.append(a)
+                # 仅 m3u 地址行按模板转为 rtp2httpd 单播；txt 与 key() 内部保持 rtp://
+                lines.append(m3u_addr(a, addr_tpl))
                 n_addr += 1
             if tvg_id:
                 n_id += 1

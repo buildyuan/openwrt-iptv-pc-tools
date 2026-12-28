@@ -43,6 +43,7 @@
     "占位频道名": "占位台标名"
   },
   "catchup_template": " catchup=\"default\" catchup-source=\"{url}?playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}\"",
+  "m3u_addr_template": "http://<ROUTER_LAN_IP>:5140/rtp/{addr}?fcc=<FCC_IP>:8027&fcc-type=huawei",
   "keep_pip": false,
   "baseline_group_map": {
     "占位抓取分组": "占位基线分组"
