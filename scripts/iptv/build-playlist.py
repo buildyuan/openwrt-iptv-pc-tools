@@ -43,9 +43,9 @@
   logo_index_url     str          可选台标清单 JSON（Gitee git tree 或 ["X.png", ...]），用于只写存在的台标
   logo_names         {显示名或tvg-name: 台标名} 指定 logo_provider 使用的台标名
   catchup_template   str          回看属性模板（必须含 {url} 占位）
-  m3u_addr_template  str          仅 dx.m3u 地址行模板，含 {addr} 占位（如 rtp2httpd/udpxy 单播地址）；
-                                  dx.txt 始终输出 rtp:// 组播地址作为兜底，留空则 dx.m3u 直出 rtp://
-                                  （2027-01-01 起 dx.m3u 回落 rtp:// 组播 + rtsp 回看，兼容内网直接播放）
+  （m3u_addr_template 已废弃，2027-01-01 起 dx.m3u 固定直出 rtp:// 组播 + rtsp 回看，
+   兼容内网直接播放；规则里配置非空值会直接报错，如需单播请改用 fcc_m3u_addr_template；
+   dx.txt 始终输出 rtp:// 组播地址作为兜底）
   fcc_m3u_addr_template str       仅 fcc.m3u 地址行模板（rtp2httpd+FCC 单播：
                                   http://<ROUTER_LAN_IP>:5140/rtp/{addr}?fcc=<FCC_IP>:8027&fcc-type=huawei）；
                                   配置后额外输出 fcc.m3u（频道/元数据/回看与 dx.m3u 完全一致，
@@ -157,13 +157,16 @@ def load_rules(path):
     unknown = sorted(set(data) - KNOWN_RULES)
     if unknown:
         print(f"[WARN] 忽略未知规则字段: {', '.join(unknown)}", file=sys.stderr)
-    # 地址模板校验：缺 {addr} 会把所有地址渲染成同一个 URL；fcc 模板缺 fcc= 则失去快速换台
-    for tk in ("m3u_addr_template", "fcc_m3u_addr_template"):
-        tpl = (data.get(tk) or "").strip()
-        if tpl and "{addr}" not in tpl:
-            die(f"规则 {tk} 缺少 {{addr}} 占位符", 2)
-    if (data.get("fcc_m3u_addr_template") or "").strip() and \
-            "fcc=" not in (data.get("fcc_m3u_addr_template") or ""):
+    # m3u_addr_template 已废弃（dx.m3u 固定 rtp:// 组播）：配置非空值直接报错，
+    # 防止 dx.m3u 被误配成与 fcc.m3u 同构的单播、绕过一致性守卫
+    if (data.get("m3u_addr_template") or "").strip():
+        die("规则 m3u_addr_template 已废弃（dx.m3u 固定 rtp:// 组播）：请删除该键；"
+            "如需单播/FCC 请改用 fcc_m3u_addr_template", 2)
+    # fcc 模板校验：缺 {addr} 会把所有地址渲染成同一个 URL；缺 fcc= 则失去快速换台
+    fcc_tpl_cfg = (data.get("fcc_m3u_addr_template") or "").strip()
+    if fcc_tpl_cfg and "{addr}" not in fcc_tpl_cfg:
+        die("规则 fcc_m3u_addr_template 缺少 {{addr}} 占位符", 2)
+    if fcc_tpl_cfg and "fcc=" not in fcc_tpl_cfg:
         die("规则 fcc_m3u_addr_template 应包含 fcc= 参数（否则 fcc.m3u 无快速换台）", 2)
     return data
 
@@ -807,7 +810,7 @@ def main():
     header, items, (m_ch, n_catchup, n_id, n_logo, n_no_catchup) = build_m3u(
         out_groups, rules, epg_url, base_info, epg_lookup, logo_index
     )
-    m_addr = write_m3u(m3u_path, header, items)  # dx.m3u：m3u_addr_template 留空 → rtp:// 组播
+    m_addr = write_m3u(m3u_path, header, items)  # dx.m3u：固定 rtp:// 组播（m3u_addr_template 已废弃）
 
     # fcc.m3u：与 dx.m3u 同频道/元数据/回看，仅地址行换成 rtp2httpd+FCC 单播（未配置模板则不生成）
     fcc_tpl = (rules.get("fcc_m3u_addr_template") or "").strip()

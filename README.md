@@ -161,7 +161,7 @@ python3 scripts/iptv/build-playlist.py --channels capture/channels/channels.json
     --rules config/playlist-rules.json --out-dir capture/playlist
 ```
 
-清洗流程：跳过画中画/无组播条目 → 按地址固定名称 → 改名 → 合并 4K 源 → 同组同名合并 → 插入备用源 → 过滤/分组更名/排序 → 输出 `dx.txt`（`分组,#genre#` + `名称,地址`，始终 `rtp://` 组播）并以 txt 为准重建 `dx.m3u`（可选 catchup 回看模板、tvg-name 分离）。`m3u_addr_template` 控制 `dx.m3u` 地址行（留空直出 `rtp://` 组播，2027-01-01 起默认）；可选 `fcc_m3u_addr_template`（如 `http://<ROUTER_LAN_IP>:5140/rtp/{addr}?fcc=<FCC_IP>:8027&fcc-type=huawei`）配置后额外输出 `fcc.m3u`（rtp2httpd+FCC 单播，频道/元数据/回看与 dx.m3u 一致）；`dx.txt` 与内部主键仍为组播 `IP:端口`。规则字段说明见脚本文档字符串与 `config/playlist-rules.example.json`。
+清洗流程：跳过画中画/无组播条目 → 按地址固定名称 → 改名 → 合并 4K 源 → 同组同名合并 → 插入备用源 → 过滤/分组更名/排序 → 输出 `dx.txt`（`分组,#genre#` + `名称,地址`，始终 `rtp://` 组播）并以 txt 为准重建 `dx.m3u`（可选 catchup 回看模板、tvg-name 分离）。`dx.m3u` 地址行固定直出 `rtp://` 组播（原 `m3u_addr_template` 已废弃，配置非空值会报错）；可选 `fcc_m3u_addr_template`（如 `http://<ROUTER_LAN_IP>:5140/rtp/{addr}?fcc=<FCC_IP>:8027&fcc-type=huawei`）配置后额外输出 `fcc.m3u`（rtp2httpd+FCC 单播，频道/元数据/回看与 dx.m3u 一致）；`dx.txt` 与内部主键仍为组播 `IP:端口`。规则字段说明见脚本文档字符串与 `config/playlist-rules.example.json`。
 
 **基线增量模式（方案 B）**：定时更新已有播放列表时，追加 `--baseline-dir <含 dx.txt/dx.m3u 的目录>`：以基线为底，只补充抓取表中新出现的官方地址（`extra_backup` 地址插第 2 位，其余追加）与新官方频道；基线已有地址与顺序、基线独有频道（本地台/第三方源）全部保留；m3u 继承基线已有地址的 catchup-source 与 tvg-name，新地址回退到同频道已有回看源。安全闸：输出频道数/地址数不得少于基线。
 
