@@ -157,6 +157,14 @@ def load_rules(path):
     unknown = sorted(set(data) - KNOWN_RULES)
     if unknown:
         print(f"[WARN] 忽略未知规则字段: {', '.join(unknown)}", file=sys.stderr)
+    # 地址模板校验：缺 {addr} 会把所有地址渲染成同一个 URL；fcc 模板缺 fcc= 则失去快速换台
+    for tk in ("m3u_addr_template", "fcc_m3u_addr_template"):
+        tpl = (data.get(tk) or "").strip()
+        if tpl and "{addr}" not in tpl:
+            die(f"规则 {tk} 缺少 {{addr}} 占位符", 2)
+    if (data.get("fcc_m3u_addr_template") or "").strip() and \
+            "fcc=" not in (data.get("fcc_m3u_addr_template") or ""):
+        die("规则 fcc_m3u_addr_template 应包含 fcc= 参数（否则 fcc.m3u 无快速换台）", 2)
     return data
 
 
@@ -649,8 +657,13 @@ def resolve_logo(name, tvg, epg_rec, rules, logo_index, base_logo):
     return render_logo_url(provider, name)
 
 
-def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None, logo_index=None,
-              addr_template=None):
+def build_m3u(out_groups, rules, epg_url, base_info=None, epg_lookup=None, logo_index=None):
+    """生成 m3u 头部与每地址一条 (EXTINF 行, rtp:// 组播地址) 列表。
+
+    EXTINF/tvg/回看只计算一次；dx.m3u 与 fcc.m3u 由同一份行列表按各自地址模板渲染，
+    从结构上保证两文件除地址行外逐行一致（不依赖两次调用的确定性）。
+    返回 (header, items, counters)；counters = (n_ch, n_catchup, n_id, n_logo, n_no_catchup)。
+    """
     if epg_url:
         header = f'#EXTM3U x-tvg-url="{epg_url}"'
     elif base_info and base_info.get("header"):
@@ -658,7 +671,6 @@ def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None,
     else:
         header = "#EXTM3U"
     catchup_tpl = rules.get("catchup_template") or DEFAULT_CATCHUP
-    addr_tpl = (rules.get("m3u_addr_template") or "") if addr_template is None else addr_template
     replay_over = rules.get("replay_overrides") or {}
     replay_addr = {
         key(k): v for k, v in (rules.get("replay_by_address") or {}).items() if v
@@ -672,8 +684,8 @@ def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None,
     base_channel_smil = {}
     for (nm, _a), url in base_catch.items():
         base_channel_smil.setdefault(nm, url)
-    lines = [header]
-    n_ch = n_addr = n_catchup = n_id = n_logo = n_no_catchup = 0
+    items = []
+    n_ch = n_catchup = n_id = n_logo = n_no_catchup = 0
     for g, blocks in out_groups.items():
         for name, addrs in blocks:
             tvg = base_tvg.get(name) or tvg_aliases.get(name) or name
@@ -706,10 +718,7 @@ def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None,
                 if logo:
                     attrs.append(f'tvg-logo="{attr_value(logo)}"')
                 attrs.append(f'group-title="{attr_value(g)}"')
-                lines.append(" ".join(attrs) + attr + "," + name)
-                # 仅 m3u 地址行按模板转为 rtp2httpd 单播；txt 与 key() 内部保持 rtp://
-                lines.append(m3u_addr(a, addr_tpl))
-                n_addr += 1
+                items.append((" ".join(attrs) + attr + "," + name, a))
             if tvg_id:
                 n_id += 1
             if logo:
@@ -717,19 +726,32 @@ def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None,
             if not ch_has_catchup:
                 n_no_catchup += 1
             n_ch += 1
+    return header, items, (n_ch, n_catchup, n_id, n_logo, n_no_catchup)
+
+
+def write_m3u(path, header, items, addr_template=None):
+    """按地址模板渲染行列表并写文件；默认模板为空 → 地址行保持 rtp:// 组播。"""
+    tpl = (addr_template or "").strip()
+    lines = [header]
+    for extinf, a in items:
+        lines.append(extinf)
+        # 仅地址行按模板转换；txt 与 key() 内部保持 rtp://
+        lines.append(m3u_addr(a, tpl))
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
-    return n_ch, n_addr, n_catchup, n_id, n_logo, n_no_catchup
+    return len(items)
 
 
 def main():
     ap = argparse.ArgumentParser(
-        description="把抓取到的频道表清洗成 dx.txt / dx.m3u（规则来自本地 JSON）"
+        description="把抓取到的频道表清洗成 dx.txt / dx.m3u / fcc.m3u（规则来自本地 JSON）"
     )
     ap.add_argument("--channels", required=True, help="parse-channel-list.py 生成的 channels.json")
     ap.add_argument("--rules", default=None, help="清洗规则 JSON（模板 config/playlist-rules.example.json）")
     ap.add_argument("--out-dir", default="capture/playlist", help="输出目录（默认 capture/playlist）")
     ap.add_argument("--basename", default="dx", help="输出文件名前缀（默认 dx → dx.txt / dx.m3u）")
+    ap.add_argument("--fcc-name", default=None,
+                    help="FCC 播放列表文件名（默认随 basename：dx → fcc.m3u，其他前缀 → <basename>-fcc.m3u）")
     ap.add_argument("--epg-url", default=None, help="写入 m3u 头部的 x-tvg-url（覆盖 rules.epg_url）")
     ap.add_argument("--include-pip", action="store_true", help="保留“画中画”频道（默认跳过）")
     ap.add_argument("--baseline-dir", default=None,
@@ -782,18 +804,18 @@ def main():
     txt_path = os.path.join(args.out_dir, args.basename + ".txt")
     m3u_path = os.path.join(args.out_dir, args.basename + ".m3u")
     n_ch, n_addr = write_txt(txt_path, out_groups)
-    m_ch, m_addr, n_catchup, n_id, n_logo, n_no_catchup = write_m3u(
-        m3u_path, out_groups, rules, epg_url, base_info, epg_lookup, logo_index
+    header, items, (m_ch, n_catchup, n_id, n_logo, n_no_catchup) = build_m3u(
+        out_groups, rules, epg_url, base_info, epg_lookup, logo_index
     )
+    m_addr = write_m3u(m3u_path, header, items)  # dx.m3u：m3u_addr_template 留空 → rtp:// 组播
 
     # fcc.m3u：与 dx.m3u 同频道/元数据/回看，仅地址行换成 rtp2httpd+FCC 单播（未配置模板则不生成）
     fcc_tpl = (rules.get("fcc_m3u_addr_template") or "").strip()
+    fcc_path = None
     if fcc_tpl:
-        fcc_path = os.path.join(args.out_dir, "fcc.m3u")
-        f_ch, f_addr, f_catchup, f_id, f_logo, f_no_catchup = write_m3u(
-            fcc_path, out_groups, rules, epg_url, base_info, epg_lookup, logo_index,
-            addr_template=fcc_tpl,
-        )
+        fcc_name = args.fcc_name or ("fcc.m3u" if args.basename == "dx" else args.basename + "-fcc.m3u")
+        fcc_path = os.path.join(args.out_dir, fcc_name)
+        f_addr = write_m3u(fcc_path, header, items, addr_template=fcc_tpl)
 
     for line in log:
         print("  " + line)
@@ -805,8 +827,8 @@ def main():
     )
     if fcc_tpl:
         print(
-            f"FCC_M3U_OK {fcc_path} channels={f_ch} addrs={f_addr} catchup={f_catchup} "
-            f"no_catchup_channels={f_no_catchup} tvg_id={f_id} tvg_logo={f_logo}"
+            f"FCC_M3U_OK {fcc_path} channels={m_ch} addrs={f_addr} catchup={n_catchup} "
+            f"no_catchup_channels={n_no_catchup} tvg_id={n_id} tvg_logo={n_logo}"
         )
     print("DONE")
 
