@@ -21,7 +21,7 @@
 | 频道列表页面 → 结构化频道表 | `scripts/iptv/parse-channel-list.py` | `capture/channels/channels.{json,m3u,txt}` |
 | 不用机顶盒，重放认证刷新官方频道表 | `scripts/iptv/refetch-channel-list.py` | 同上（带前后 diff） |
 | 重放认证批量抓官方 EPG（当天节目单） | `scripts/epg/refetch-epg.py` | `capture/epg/official-epg.json` |
-| 抓取到的频道表清洗成 dx.txt / dx.m3u | `scripts/iptv/build-playlist.py` | `capture/playlist/dx.{txt,m3u}` |
+| 抓取到的频道表清洗成 dx.txt / dx.m3u / fcc.m3u | `scripts/iptv/build-playlist.py` | `capture/playlist/dx.{txt,m3u}`、`fcc.m3u` |
 | 抓取结果 vs 现有播放列表 / XMLTV | `scripts/iptv/diff-channels.py`、`scripts/epg/diff-epg.py` | Markdown 差异报告 |
 
 ## 1. 它能做什么、不做什么
@@ -60,7 +60,7 @@ openwrt-iptv-pc-tools/
 │   ├── iptv/                        · IPTV 频道表脚本
 │   │   ├── parse-channel-list.py    · 频道列表页面 → JSON / m3u / txt
 │   │   ├── refetch-channel-list.py  · 重放认证，刷新官方频道表
-│   │   ├── build-playlist.py        · 抓取频道表按规则清洗 → dx.txt / dx.m3u
+│   │   ├── build-playlist.py        · 抓取频道表按规则清洗 → dx.txt / dx.m3u / fcc.m3u
 │   │   └── diff-channels.py         · 抓取频道表 vs 播放列表
 │   └── epg/                         · EPG 节目单脚本
 │       ├── refetch-epg.py           · 重放认证，抓官方 EPG 直播频道列表 + 当天节目单
@@ -161,7 +161,7 @@ python3 scripts/iptv/build-playlist.py --channels capture/channels/channels.json
     --rules config/playlist-rules.json --out-dir capture/playlist
 ```
 
-清洗流程：跳过画中画/无组播条目 → 按地址固定名称 → 改名 → 合并 4K 源 → 同组同名合并 → 插入备用源 → 过滤/分组更名/排序 → 输出 `dx.txt`（`分组,#genre#` + `名称,地址`，始终 `rtp://` 组播）并以 txt 为准重建 `dx.m3u`（可选 catchup 回看模板、tvg-name 分离）。可选 `m3u_addr_template`（如 `http://<ROUTER_LAN_IP>:5140/rtp/{addr}?fcc=<FCC_IP>:8027&fcc-type=huawei`）只把 `dx.m3u` 地址行转为 rtp2httpd/udpxy 单播地址，`dx.txt` 与内部主键仍为组播 `IP:端口`，留空则不转换。规则字段说明见脚本文档字符串与 `config/playlist-rules.example.json`。
+清洗流程：跳过画中画/无组播条目 → 按地址固定名称 → 改名 → 合并 4K 源 → 同组同名合并 → 插入备用源 → 过滤/分组更名/排序 → 输出 `dx.txt`（`分组,#genre#` + `名称,地址`，始终 `rtp://` 组播）并以 txt 为准重建 `dx.m3u`（可选 catchup 回看模板、tvg-name 分离）。`m3u_addr_template` 控制 `dx.m3u` 地址行（留空直出 `rtp://` 组播，2027-01-01 起默认）；可选 `fcc_m3u_addr_template`（如 `http://<ROUTER_LAN_IP>:5140/rtp/{addr}?fcc=<FCC_IP>:8027&fcc-type=huawei`）配置后额外输出 `fcc.m3u`（rtp2httpd+FCC 单播，频道/元数据/回看与 dx.m3u 一致）；`dx.txt` 与内部主键仍为组播 `IP:端口`。规则字段说明见脚本文档字符串与 `config/playlist-rules.example.json`。
 
 **基线增量模式（方案 B）**：定时更新已有播放列表时，追加 `--baseline-dir <含 dx.txt/dx.m3u 的目录>`：以基线为底，只补充抓取表中新出现的官方地址（`extra_backup` 地址插第 2 位，其余追加）与新官方频道；基线已有地址与顺序、基线独有频道（本地台/第三方源）全部保留；m3u 继承基线已有地址的 catchup-source 与 tvg-name，新地址回退到同频道已有回看源。安全闸：输出频道数/地址数不得少于基线。
 
@@ -209,7 +209,7 @@ python3 scripts/epg/diff-epg.py --epg capture/epg/official-epg.json \
 
 ## 9. 相关仓库
 
-- `buildyuan/iptv`：成都电信 IPTV 组播列表（`dx.m3u` / `dx.txt`）。本仓库是其上游源码：`scripts/iptv/parse-channel-list.py`、`scripts/iptv/build-playlist.py` 与 `config/{playlist-rules,stb-auth-params}.example.json` 在 `buildyuan/iptv` 的 `router-scripts/playlist/` 与 `config/` 有同源部署副本，改一处必须同步另一处
+- `buildyuan/iptv`：成都电信 IPTV 组播列表（`dx.m3u` / `fcc.m3u` / `dx.txt`）。本仓库是其上游源码：`scripts/iptv/parse-channel-list.py`、`scripts/iptv/build-playlist.py` 与 `config/{playlist-rules,stb-auth-params}.example.json` 在 `buildyuan/iptv` 的 `router-scripts/playlist/` 与 `config/` 有同源部署副本，改一处必须同步另一处
 - `openwrt-iptv-playbook`：OpenWrt IPTV 组播隔离与回看实战（独立网桥隔离 iTV 口、IPoE 获取地址、RTSP 回看路由自动跟随 DHCP 网关）——**本仓库的前置部署**
 - `redmi-ax6-openwrt`：红米 AX6（RA69，高通 IPQ8071A）刷入 OpenWrt 24.10.8 的可断点续跑工具包
 

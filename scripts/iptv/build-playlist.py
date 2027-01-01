@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把抓取到的频道表（parse-channel-list.py 的 channels.json）按清洗规则生成 dx.txt / dx.m3u。
+"""把抓取到的频道表（parse-channel-list.py 的 channels.json）按清洗规则生成 dx.txt / dx.m3u / fcc.m3u。
 
 清洗规则不写在代码里，全部来自本地 rules JSON（模板见 config/playlist-rules.example.json，
 真实规则文件已被 .gitignore 忽略）。不传 --rules 时按“原样”输出（仅按 group 分组、跳过画中画）。
@@ -43,9 +43,13 @@
   logo_index_url     str          可选台标清单 JSON（Gitee git tree 或 ["X.png", ...]），用于只写存在的台标
   logo_names         {显示名或tvg-name: 台标名} 指定 logo_provider 使用的台标名
   catchup_template   str          回看属性模板（必须含 {url} 占位）
-  m3u_addr_template  str          仅 dx.m3u 地址行模板，含 {addr} 占位（如 rtp2httpd/udpxy 单播地址
-                                   http://<ROUTER_LAN_IP>:5140/rtp/{addr}?fcc=<FCC_IP>:8027&fcc-type=huawei）；
-                                  dx.txt 始终输出 rtp:// 组播地址作为兜底，留空则不转换
+  m3u_addr_template  str          仅 dx.m3u 地址行模板，含 {addr} 占位（如 rtp2httpd/udpxy 单播地址）；
+                                  dx.txt 始终输出 rtp:// 组播地址作为兜底，留空则 dx.m3u 直出 rtp://
+                                  （2027-01-01 起 dx.m3u 回落 rtp:// 组播 + rtsp 回看，兼容内网直接播放）
+  fcc_m3u_addr_template str       仅 fcc.m3u 地址行模板（rtp2httpd+FCC 单播：
+                                  http://<ROUTER_LAN_IP>:5140/rtp/{addr}?fcc=<FCC_IP>:8027&fcc-type=huawei）；
+                                  配置后额外输出 fcc.m3u（频道/元数据/回看与 dx.m3u 完全一致，
+                                  仅地址行换成 FCC 单播，供播放器快速换台），留空则不生成
   keep_pip           bool         是否保留“画中画”频道（默认 false）
   baseline_group_map {抓取分组: 基线分组} 基线模式下新增官方频道的分组映射
 
@@ -61,7 +65,8 @@
   9. 以 dx.txt 的频道/地址/顺序为准重建 dx.m3u（LF，带可选 tvg-id/tvg-logo 与 catchup-source 回看模板）。
      tvg-id 来自 EPG 精确匹配（epg_aliases 仅作补充）；tvg-logo 优先 EPG icon，其次 logo_provider
      按候选名渲染，配置 logo_index_url/--logo-index-file 时只写清单中存在的台标；无回看地址的频道
-     不写任何 catchup 属性（不写空 catchup="" / catchup-source=""）。
+     不写任何 catchup 属性（不写空 catchup="" / catchup-source=""）；
+  10. 配置 fcc_m3u_addr_template 时以相同内容额外生成 fcc.m3u（地址行换成 rtp2httpd+FCC 单播）。
 
 回看 URL 的选择顺序：replay_overrides[频道名] → replay_by_address[当前地址] →
 同频道其它地址的 replay_by_address（兜底）；都没有则该条不写 catchup 属性。
@@ -93,7 +98,8 @@ KNOWN_RULES = {
     "drop_names", "drop_groups", "group_rename", "group_order", "rename",
     "address_names", "merge_4k", "extra_backup", "tvg_aliases",
     "replay_overrides", "replay_by_address", "epg_url", "catchup_template",
-    "m3u_addr_template", "keep_pip", "baseline_group_map", "epg_lookup", "epg_aliases",
+    "m3u_addr_template", "fcc_m3u_addr_template", "keep_pip", "baseline_group_map",
+    "epg_lookup", "epg_aliases",
     "logo_provider", "logo_index_url", "logo_names",
 }
 
@@ -643,7 +649,8 @@ def resolve_logo(name, tvg, epg_rec, rules, logo_index, base_logo):
     return render_logo_url(provider, name)
 
 
-def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None, logo_index=None):
+def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None, logo_index=None,
+              addr_template=None):
     if epg_url:
         header = f'#EXTM3U x-tvg-url="{epg_url}"'
     elif base_info and base_info.get("header"):
@@ -651,7 +658,7 @@ def write_m3u(path, out_groups, rules, epg_url, base_info=None, epg_lookup=None,
     else:
         header = "#EXTM3U"
     catchup_tpl = rules.get("catchup_template") or DEFAULT_CATCHUP
-    addr_tpl = rules.get("m3u_addr_template") or ""
+    addr_tpl = (rules.get("m3u_addr_template") or "") if addr_template is None else addr_template
     replay_over = rules.get("replay_overrides") or {}
     replay_addr = {
         key(k): v for k, v in (rules.get("replay_by_address") or {}).items() if v
@@ -779,6 +786,15 @@ def main():
         m3u_path, out_groups, rules, epg_url, base_info, epg_lookup, logo_index
     )
 
+    # fcc.m3u：与 dx.m3u 同频道/元数据/回看，仅地址行换成 rtp2httpd+FCC 单播（未配置模板则不生成）
+    fcc_tpl = (rules.get("fcc_m3u_addr_template") or "").strip()
+    if fcc_tpl:
+        fcc_path = os.path.join(args.out_dir, "fcc.m3u")
+        f_ch, f_addr, f_catchup, f_id, f_logo, f_no_catchup = write_m3u(
+            fcc_path, out_groups, rules, epg_url, base_info, epg_lookup, logo_index,
+            addr_template=fcc_tpl,
+        )
+
     for line in log:
         print("  " + line)
     print(f"CHANNELS={n_ch} ADDRS={n_addr} GROUPS={len(out_groups)}")
@@ -787,6 +803,11 @@ def main():
         f"M3U_OK {m3u_path} channels={m_ch} addrs={m_addr} catchup={n_catchup} "
         f"no_catchup_channels={n_no_catchup} tvg_id={n_id} tvg_logo={n_logo}"
     )
+    if fcc_tpl:
+        print(
+            f"FCC_M3U_OK {fcc_path} channels={f_ch} addrs={f_addr} catchup={f_catchup} "
+            f"no_catchup_channels={f_no_catchup} tvg_id={f_id} tvg_logo={f_logo}"
+        )
     print("DONE")
 
 
