@@ -76,6 +76,9 @@
 注意：
   * 本脚本不内置任何真实频道名、组播地址、回看 URL；请写进本地 rules 文件且不要提交；
   * rules 里的地址可写 `rtp://239.x.x.x:port` 或省略前缀 `239.x.x.x:port`，两者等价；
+  * 输出契约：全部地址必须是 rtp://IP:端口 组播（输出前全量断言）；基线 dx.txt 含非法地址行
+    会直接报错指名（不再静默丢弃后让安全闸报"数量缩减"）；
+  * 未配置 fcc_m3u_addr_template 时会删除 out-dir 里的残留旧 fcc 产物（防误当最新文件）；
   * 输出为运行时产物（默认 capture/playlist/），不入库。"""
 import argparse
 import collections
@@ -358,11 +361,17 @@ def write_txt(path, out_groups):
 
 
 def parse_baseline_txt(path):
-    """dx.txt -> OrderedDict{group: [[name, [addr]], ...]}（保持分组/频道/地址顺序）。"""
+    """dx.txt -> OrderedDict{group: [[name, [addr]], ...]}（保持分组/频道/地址顺序）。
+
+    基线里出现非 rtp://IP:端口（或裸 IP:端口）的地址行时直接报错并指名行内容——
+    否则该行会被静默丢弃、输出比基线少一条，每日任务在 guard 报
+    "output shrank" 且不指名，排障困难（历史 dx.txt 曾混入外网 http 源）。
+    """
     if not os.path.exists(path):
         die(f"找不到基线播放列表: {path}", 1)
     groups = collections.OrderedDict()
     cur = None
+    bad = []
     for raw in open(path, encoding="utf-8"):
         line = raw.strip()
         if not line:
@@ -373,9 +382,16 @@ def parse_baseline_txt(path):
         if "," not in line:
             continue
         name, addr = line.split(",", 1)
-        name, addr = name.strip(), full_addr(addr)
-        if not name or not addr:
+        name = name.strip()
+        fa = full_addr(addr)
+        if not name:
             continue
+        if fa is None:
+            if not addr.strip():
+                continue  # 空地址字段（名称,）静默跳过
+            bad.append(line)
+            continue
+        addr = fa
         if cur is None:
             cur = groups.setdefault("其他", [])
         block = next((b for b in cur if b[0] == name), None)
@@ -383,6 +399,9 @@ def parse_baseline_txt(path):
             cur.append([name, [addr]])
         else:
             add_unique(block[1], addr)
+    if bad:
+        die(f"基线 {path} 含 {len(bad)} 条非法地址行（须为 rtp://IP:端口 或 IP:端口），"
+            f"请先人工清理基线，前 3 条: {bad[:3]}", 1)
     return groups
 
 
@@ -738,7 +757,8 @@ def write_m3u(path, header, items, addr_template=None):
     lines = [header]
     for extinf, a in items:
         lines.append(extinf)
-        # 仅地址行按模板转换；txt 与 key() 内部保持 rtp://
+        # 仅地址行按模板转换（输出地址已全量断言为 rtp://IP:端口，非组播形态到不了这里）；
+        # txt 与 key() 内部保持 rtp://
         lines.append(m3u_addr(a, tpl))
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
@@ -791,6 +811,17 @@ def main():
     if rules.get("epg_lookup", True) and (args.epg_file or epg_url):
         epg_lookup = load_epg_lookup(args.epg_file, None if args.epg_file else epg_url)
 
+    # 输出契约断言：所有地址必须是 rtp://IP:端口 组播（full_addr 在抓取表与基线两处已把关，
+    # 这里是防御性兜底——若未来 full_addr 被放宽，宁可在此明确失败，也不让非组播地址
+    # 原样写进两份 m3u、触发 fcc 一致性守卫的模糊报错）
+    bad_addr = [(g, n, a) for g, blocks in out_groups.items()
+                for n, aa in blocks for a in aa
+                if not re.match(r"^rtp://\d+\.\d+\.\d+\.\d+:\d+$", a, re.I)]
+    if bad_addr:
+        g, n, a = bad_addr[0]
+        die(f"输出含 {len(bad_addr)} 条非 rtp:// 组播地址（输出契约要求全部为 rtp://IP:端口），"
+            f"首条: [{g}] {n} {a}", 1)
+
     logo_index = None
     logo_provider = (rules.get("logo_provider") or "").strip()
     logo_index_file = args.logo_index_file
@@ -814,11 +845,21 @@ def main():
 
     # fcc.m3u：与 dx.m3u 同频道/元数据/回看，仅地址行换成 rtp2httpd+FCC 单播（未配置模板则不生成）
     fcc_tpl = (rules.get("fcc_m3u_addr_template") or "").strip()
+    fcc_name = args.fcc_name or ("fcc.m3u" if args.basename == "dx" else args.basename + "-fcc.m3u")
+    # 只允许纯文件名：防止 --fcc-name 带 ../ 等路径逃出 out-dir
+    if fcc_name != os.path.basename(fcc_name) or fcc_name in ("", ".", ".."):
+        die(f"fcc 文件名只能是纯文件名（不含路径分隔符）: {fcc_name}", 2)
     fcc_path = None
     if fcc_tpl:
-        fcc_name = args.fcc_name or ("fcc.m3u" if args.basename == "dx" else args.basename + "-fcc.m3u")
         fcc_path = os.path.join(args.out_dir, fcc_name)
         f_addr = write_m3u(fcc_path, header, items, addr_template=fcc_tpl)
+    else:
+        # 路由器每次清空 WORK 不受影响；PC 手动复用同一 out-dir 时清理残留旧产物，
+        # 避免被误当成最新文件
+        stale = os.path.join(args.out_dir, fcc_name)
+        if os.path.exists(stale):
+            warn(f"未配置 fcc_m3u_addr_template，删除残留旧产物: {stale}")
+            os.remove(stale)
 
     for line in log:
         print("  " + line)
