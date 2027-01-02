@@ -63,7 +63,7 @@ CAP_DEFAULTS = {
 
 PORT_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
-INT_RE = re.compile(r"^\d+$")
+INT_RE = re.compile(r"^[0-9]+$")  # [0-9] 而非 \d（R3-1/R5-P3-1：\d 匹配全角等 Unicode 数字）
 
 
 def q(s):

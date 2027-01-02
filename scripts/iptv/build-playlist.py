@@ -574,24 +574,41 @@ def reapply_drops(groups, rules, log):
 
     屏蔽规则只在 finalize_groups（合并前）生效；merge_with_baseline 会把"清洗后名单
     没有但基线 dx.txt 里有"的频道按 kept_only 原样复活——一旦被屏蔽频道（如购物台）
-    进过一次基线，屏蔽就永久失效。合并后再兜一遍，保证屏蔽语义对基线频道同样成立。"""
+    进过一次基线，屏蔽就永久失效。合并后再兜一遍，保证屏蔽语义对基线频道同样成立。
+
+    返回 (过滤后的分组, {"channels": n, "addrs": m})。run-daily 的 guard 用基线原始
+    计数对产物做下界比较（R5-P1-1）：基线含被屏蔽频道时产物必然更少，必须扣掉本次
+    合并后删除的数量，否则正确的屏蔽会被误判成 output shrank 而连续失败不推送。
+    （由于 finalize_groups 已把 drop 频道从抓取表剔除，被删的只会是 kept_only 的
+    基线频道本体，addr 计数与基线严格一致。）"""
     drop_names = set(rules.get("drop_names") or [])
     drop_groups = set(rules.get("drop_groups") or [])
     if not drop_names and not drop_groups:
-        return groups
-    dropped_ch = dropped_grp = 0
+        return groups, {"channels": 0, "addrs": 0}
+    dropped_ch = dropped_addr = dropped_grp = 0
+    dropped_names = []
     out = collections.OrderedDict()
     for g, blocks in groups.items():
         if g in drop_groups:
             dropped_grp += sum(1 for b in blocks if b[1])
+            dropped_addr += sum(len(b[1]) for b in blocks if b[1])
             continue
         kept = [b for b in blocks if b[0] not in drop_names]
+        if len(kept) != len(blocks):
+            dropped_names.extend(b[0] for b in blocks if b[0] in drop_names)
+            dropped_addr += sum(len(b[1]) for b in blocks if b[0] in drop_names)
         dropped_ch += len(blocks) - len(kept)
         if kept:
             out[g] = kept
     if dropped_ch or dropped_grp:
-        log.append(f"drop-after-merge: channels={dropped_ch} group_channels={dropped_grp}")
-    return out
+        msg = (f"drop-after-merge: channels={dropped_ch} addrs={dropped_addr} "
+               f"group_channels={dropped_grp}")
+        if dropped_names:
+            # 只打数量看不出是哪些台被兜底删掉，列名单（前 10 个）便于审计
+            shown = ",".join(dropped_names[:10]) + ("…" if len(dropped_names) > 10 else "")
+            msg += f" names={shown}"
+        log.append(msg)
+    return out, {"channels": dropped_ch + dropped_grp, "addrs": dropped_addr}
 
 
 def warn(msg):
@@ -882,6 +899,10 @@ def main():
     for label, v in (("basename", args.basename), ("fcc-name", args.fcc_name)):
         if v is not None and (v != os.path.basename(v) or v in ("", ".", "..")):
             die(f"{label} 只能是纯文件名（不含路径分隔符）: {v}", 2)
+    # R5-P2-6：fcc 产物名与主产物同名时，无模板会误删刚写出的主产物（os.remove 残留清理）、
+    # 有模板会把 dx.txt/dx.m3u 覆盖成 FCC 地址——两种路径都毁掉订阅文件，直接拒绝
+    if args.fcc_name and args.fcc_name in (args.basename + ".txt", args.basename + ".m3u"):
+        die(f"--fcc-name 不能与主产物 {args.basename}.txt / {args.basename}.m3u 同名: {args.fcc_name}", 2)
 
     rules = load_rules(args.rules)
     chans = load_channels(args.channels)
@@ -898,6 +919,7 @@ def main():
     out_groups = finalize_groups(groups, rules, log)
 
     base_info = None
+    dropped_after_merge = {"channels": 0, "addrs": 0}
     if args.baseline_dir:
         base_txt = os.path.join(args.baseline_dir, args.basename + ".txt")
         base_m3u = os.path.join(args.baseline_dir, args.basename + ".m3u")
@@ -906,7 +928,7 @@ def main():
         out_groups = merge_with_baseline(base_groups, out_groups, rules, log)
         # 屏蔽规则兜底（Kimi R4-P1）：drop_names/drop_groups 在合并前已跑过一次，
         # 基线合并会把基线里已有但被屏蔽的频道按 kept_only 原样复活——合并后再兜一遍
-        out_groups = reapply_drops(out_groups, rules, log)
+        out_groups, dropped_after_merge = reapply_drops(out_groups, rules, log)
 
     epg_lookup = None
     if rules.get("epg_lookup", True) and (args.epg_file or epg_url):
@@ -953,6 +975,10 @@ def main():
 
     for line in log:
         print("  " + line)
+    # run-daily 的 guard 据此把基线计数扣掉屏蔽删除量（R5-P1-1）；未启用基线合并时无此行
+    if dropped_after_merge["channels"] or dropped_after_merge["addrs"]:
+        print("DROPPED_AFTER_MERGE channels=%d addrs=%d"
+              % (dropped_after_merge["channels"], dropped_after_merge["addrs"]))
     print(f"CHANNELS={n_ch} ADDRS={n_addr} GROUPS={len(out_groups)}")
     print(f"TXT_OK {txt_path}")
     print(

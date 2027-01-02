@@ -192,7 +192,8 @@ class TestBaselineTxt(unittest.TestCase):
 
 
 class TestReapplyDrops(unittest.TestCase):
-    """基线合并后 drop 兜底（Kimi R4-P1：屏蔽规则不被 kept_only 绕过）"""
+    """基线合并后 drop 兜底（Kimi R4-P1：屏蔽规则不被 kept_only 绕过）；
+    返回 (groups, dropped_dict) 供 run-daily guard 扣减基线计数（R5-P1-1）"""
 
     @classmethod
     def setUpClass(cls):
@@ -203,28 +204,36 @@ class TestReapplyDrops(unittest.TestCase):
         rules = {'drop_names': ['SCTV-6高清']}
         log = []
         groups = {'四川': [['SCTV-1', ['rtp://239.1.1.1:5140']],
-                           ['SCTV-6高清', ['rtp://239.1.1.2:5140']]]}
-        out = self.bp.reapply_drops(groups, rules, log)
+                           ['SCTV-6高清', ['rtp://239.1.1.2:5140',
+                                           'rtp://239.1.1.3:5140']]]}
+        out, dropped = self.bp.reapply_drops(groups, rules, log)
         self.assertEqual([b[0] for b in out['四川']], ['SCTV-1'])
         self.assertTrue(any('drop-after-merge: channels=1' in l for l in log))
+        self.assertTrue(any('names=SCTV-6高清' in l for l in log))
+        self.assertEqual(dropped, {'channels': 1, 'addrs': 2})
 
     def test_drop_group_after_merge(self):
         rules = {'drop_groups': ['购物']}
         log = []
-        groups = {'购物': [['TV1', ['rtp://239.1.1.3:5140']]],
+        groups = {'购物': [['TV1', ['rtp://239.1.1.3:5140']],
+                           ['TV2', ['rtp://239.1.1.4:5140']]],
                   '央视': [['CCTV1', ['rtp://239.1.1.1:5140']]]}
-        out = self.bp.reapply_drops(groups, rules, log)
+        out, dropped = self.bp.reapply_drops(groups, rules, log)
         self.assertNotIn('购物', out)
         self.assertIn('央视', out)
+        self.assertEqual(dropped, {'channels': 2, 'addrs': 2})
 
     def test_noop_without_rules(self):
         groups = {'央视': [['CCTV1', ['rtp://239.1.1.1:5140']]]}
-        self.assertEqual(self.bp.reapply_drops(groups, {}, []), groups)
+        out, dropped = self.bp.reapply_drops(groups, {}, [])
+        self.assertEqual(out, groups)
+        self.assertEqual(dropped, {'channels': 0, 'addrs': 0})
 
 
 class TestCliNameValidation(unittest.TestCase):
     """CLI 文件名参数前置校验（Kimi R4-P2-4）：--basename/--fcc-name 不得含路径分隔符，
-    且校验必须在写文件之前（此前 --fcc-name 报错时 dx.txt/dx.m3u 已落盘）"""
+    且校验必须在写文件之前（此前 --fcc-name 报错时 dx.txt/dx.m3u 已落盘）；
+    --fcc-name 不得与主产物同名（R5-P2-6：无模板会误删刚写出的 dx.txt，有模板会覆盖）"""
 
     @classmethod
     def setUpClass(cls):
@@ -250,6 +259,15 @@ class TestCliNameValidation(unittest.TestCase):
 
     def test_fcc_name_with_slash_rejected_before_writes(self):
         code = self._run_main(['--fcc-name', 'bad/name.m3u'])
+        self.assertEqual(code, 2)
+
+    def test_fcc_name_colliding_with_txt_rejected(self):
+        # R5-P2-6：--fcc-name dx.txt 且无 FCC 模板时会把刚写出的主产物当残留删掉
+        code = self._run_main(['--fcc-name', 'dx.txt'])
+        self.assertEqual(code, 2)
+
+    def test_fcc_name_colliding_with_m3u_rejected(self):
+        code = self._run_main(['--fcc-name', 'dx.m3u'])
         self.assertEqual(code, 2)
 
 

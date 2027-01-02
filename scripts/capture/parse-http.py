@@ -207,7 +207,7 @@ def parse_http_stream(data):
         bstart = hend + 4
         te = hdrs.get("transfer-encoding", "").lower()
         is_resp = first.startswith("HTTP/")
-        status = int(first.split()[1]) if is_resp and len(first.split()) > 1 and first.split()[1].isdigit() else 0
+        status = int(first.split()[1]) if is_resp and len(first.split()) > 1 and re.fullmatch(r"[0-9]+", first.split()[1]) else 0
         method = first.split()[0] if not is_resp else ""
         if "chunked" in te:
             body, used = dechunk(data[bstart:])
@@ -244,7 +244,7 @@ def main(argv=None):
     ap.add_argument("--ports", default="", help="只处理这些 TCP 端口（逗号分隔，例如 8082,33200）；留空=全部")
     args = ap.parse_args(argv)
 
-    ports = {int(x) for x in args.ports.split(",") if x.strip().isdigit()} if args.ports else None
+    ports = {int(x) for x in args.ports.split(",") if re.fullmatch(r"[0-9]+", x.strip())} if args.ports else None
     for p in args.pcaps:
         if not os.path.isfile(p):
             raise SystemExit(f"[parse-http] 找不到输入文件: {p}")

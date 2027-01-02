@@ -141,7 +141,7 @@ Cookie: JSESSIONID=<...>
 - **EPG 比对**（`diff-epg.py`）：频道名做归一（去空格/连字符、去结尾“高清/超高清/标清/4K”、转大写），
   可用 `--alias` 补充人工别名；XMLTV 可选，支持 `.xml` 与 `.xml.gz`。
 
-## 3. 频道表清洗 → dx.txt / dx.m3u（`build-playlist.py`）
+## 3. 频道表清洗 → dx.txt / dx.m3u / fcc.m3u（`build-playlist.py`）
 
 输入为上一节 `channels.json`，规则全部来自本地 `--rules` JSON（模板 `config/playlist-rules.example.json`），脚本本身不内置任何频道名/地址/回看 URL。
 
@@ -159,7 +159,9 @@ Cookie: JSESSIONID=<...>
 
 回看属性：`replay_overrides[频道名]` → `replay_by_address[地址]` → 同频道其它地址的 `replay_by_address` 兜底；模板默认 ` catchup="default" catchup-source="{url}?playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}"`，可用 `catchup_template` 覆盖（必须保留 `{url}` 占位）。没有回看源则不写 catchup 属性。
 
-输出默认落在 `capture/playlist/dx.txt` 与 `dx.m3u`（`--basename` 可改前缀，`--out-dir` 可改目录）；均为运行时产物，不入库。
+输出默认落在 `capture/playlist/dx.txt` 与 `dx.m3u`（`--basename` 可改前缀，`--out-dir` 可改目录）；
+规则配置 `fcc_m3u_addr_template`（含 `{addr}` 占位）时另产出 `fcc.m3u`——与 dx.m3u 同频道/元数据，
+仅地址行按模板换成 rtp2httpd+FCC 单播；均为运行时产物，不入库。
 
 ### 3.1 基线增量模式（方案 B：`--baseline-dir`）
 

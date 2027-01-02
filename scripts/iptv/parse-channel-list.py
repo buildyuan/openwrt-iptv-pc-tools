@@ -56,8 +56,10 @@ def multicast_of(url):
     """把 igmp://x:port 或 rtp://x:port 统一成 rtp://x:port；非组播地址返回 None。
 
     正则锚定到结尾（Kimi R4-P2-5）：不锚定会从 igmp://8.8.8.8:5140xyz 里提取出
-    8.8.8.8:5140——地址被截断污染却不报错；build 层 is_multicast_addr 仍会兜底。"""
-    m = re.match(r"(?:igmp|rtp)://([0-9.]+):([0-9]+)$", (url or "").strip())
+    8.8.8.8:5140——地址被截断污染却不报错；build 层 is_multicast_addr 仍会兜底。
+    IP 部分收紧为点分四段（R5-P3-12）：[0-9.]+ 会放过 1.2.3 这类残缺形态。"""
+    m = re.match(r"(?:igmp|rtp)://([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+):([0-9]+)$",
+                 (url or "").strip())
     return f"rtp://{m.group(1)}:{m.group(2)}" if m else None
 
 

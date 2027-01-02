@@ -29,7 +29,7 @@ SKIP_EXTRA_KEYS = ("has_timeshift_url",)
 
 
 def addr_key(u):
-    m = re.match(r"(?:rtp|igmp|rtsp)://([0-9.]+):(\d+)", (u or "").strip())
+    m = re.match(r"(?:rtp|igmp|rtsp)://([0-9.]+):([0-9]+)", (u or "").strip())
     if u and u.strip().startswith("rtsp://"):
         return None
     return f"{m.group(1)}:{m.group(2)}" if m else None
@@ -93,7 +93,14 @@ def main(argv=None):
         if k and k not in cap_by_key:
             cap_by_key[k] = c
 
-    overlap = sorted(set(cap_by_key) & set(pl), key=lambda x: tuple(map(int, x.replace(":", ".").split("."))))
+    def addr_sort(k):
+        # 地址段数异常（畸形 IP）时给固定尾值，排序不崩（R5-P3-13）
+        try:
+            return tuple(map(int, k.replace(":", ".").split(".")))
+        except Exception:
+            return (0, 0, 0, 0, 0)
+
+    overlap = sorted(set(cap_by_key) & set(pl), key=addr_sort)
     only_cap = [k for k in cap_by_key if k not in pl]
     only_pl = [k for k in pl if k not in cap_by_key]
 
@@ -104,12 +111,6 @@ def main(argv=None):
     add(f"- 现有列表：{len(pl)} 个频道地址")
     add(f"- 按组播地址比对：重合 {len(overlap)}；抓取表独有 {len(only_cap)}；现有列表独有 {len(only_pl)}；"
         f"画中画 {len(pip_ch)} 条（默认不纳入比较）\n")
-
-    def addr_sort(k):
-        try:
-            return tuple(map(int, k.replace(":", ".").split(".")))
-        except Exception:
-            return (0, 0, 0, 0, 0)
 
     add("## 抓取表有、现有列表没有（常规频道）\n")
     if only_cap:

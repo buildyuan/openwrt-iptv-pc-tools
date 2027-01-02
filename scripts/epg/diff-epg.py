@@ -10,6 +10,10 @@
 
 口径：
   * 名称归一 `norm()`：去空格/连字符/下划线，去结尾“高清/超清/标清/超高清/4K”，转大写；
+    （与工作区 epg/common.norm 口径不完全一致——那边还去“专区/画中画”等，本工具只做
+    覆盖对比、不参与构建，勿把两者的命中结果互相引用）
+  * m3u 地址行同时识别 rtp:// 与 http(s)://（fcc.m3u 是 rtp2httpd 单播地址，此前被
+    静默忽略导致分组/频道语义不完整，R5-P2-7）；
   * 可选的 --alias JSON（{"播放列表名": "EPG 名"}）用于补充人工别名；
   * 只做集合与计数对比，不修改任何输入文件。"""
 import argparse
@@ -32,11 +36,15 @@ def norm(s):
 def load_alias(path):
     if not path:
         return {}
-    return json.load(open(path, encoding="utf-8"))
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def load_playlist(path):
-    """返回 (OrderedDict[name] = group, 记录数)。支持 txt（分组）与 m3u。"""
+    """返回 (OrderedDict[name] = group, 记录数)。支持 txt（分组）与 m3u。
+
+    m3u 分支从 #EXTINF 的 group-title 解析分组；地址行识别 rtp:// 与 http(s)://
+    （fcc.m3u 的 rtp2httpd 单播行此前不识别，R5-P2-7）。"""
     out = collections.OrderedDict()
     is_m3u = path.lower().endswith((".m3u", ".m3u.txt", ".m3u8"))
     with open(path, encoding="utf-8") as f:
@@ -47,8 +55,9 @@ def load_playlist(path):
                 if line.startswith("#EXTINF"):
                     cur = line.rsplit(",", 1)[-1].strip() if "," in line else line
                     if cur and cur not in out:
-                        out[cur] = ""
-                elif line.startswith("rtp://") and cur:
+                        gm = re.search(r'group-title="([^"]*)"', line)
+                        out[cur] = gm.group(1) if gm else ""
+                elif re.match(r"^(rtp|https?)://", line, re.I):
                     cur = None
         else:
             grp = ""
@@ -114,7 +123,8 @@ def main(argv=None):
         if not os.path.isfile(p):
             raise SystemExit(f"[diff-epg] 找不到文件: {p}")
 
-    epg_doc = json.load(open(args.epg, encoding="utf-8"))
+    with open(args.epg, encoding="utf-8") as f:
+        epg_doc = json.load(f)
     epg_channels = epg_doc.get("channels", epg_doc if isinstance(epg_doc, list) else [])
     alias = load_alias(args.alias)
     playlist = load_playlist(args.playlist)
@@ -218,7 +228,8 @@ def main(argv=None):
           f"hit={len(hit)} empty={len(hit_empty)} miss={len(miss)}")
     if args.report:
         os.makedirs(os.path.dirname(os.path.abspath(args.report)), exist_ok=True)
-        open(args.report, "w", encoding="utf-8").write(text)
+        with open(args.report, "w", encoding="utf-8") as f:
+            f.write(text)
         print(f"报告: {args.report}")
     else:
         print(text)
