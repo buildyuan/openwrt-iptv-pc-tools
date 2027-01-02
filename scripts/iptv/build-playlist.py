@@ -84,6 +84,7 @@ import argparse
 import collections
 import gzip
 import io
+import ipaddress
 import json
 import os
 import re
@@ -116,7 +117,8 @@ def die(msg, code):
 
 
 def key(addr):
-    """地址归一：rtp:// 去前缀；rtp2httpd/udpxy 单播地址还原为 IP:端口，用于比较/匹配。"""
+    """地址归一：rtp:// 去前缀；rtp2httpd 单播地址还原为 IP:端口，用于比较/匹配。
+    （udpxy 已弃用，其 /udp/ 路径形态不在此识别范围）"""
     a = (addr or "").strip().lstrip("\ufeff")
     m = re.match(r"^https?://[^/]+/rtp/(\d+\.\d+\.\d+\.\d+:\d+)", a, re.I)
     if m:
@@ -128,20 +130,34 @@ def m3u_addr(addr, template):
     """按模板把 rtp:// 组播地址转为单播地址；非组播或模板为空时原样返回。"""
     tpl = (template or "").strip()
     a = (addr or "").strip()
-    if not tpl or not re.match(r"^rtp://\d+\.\d+\.\d+\.\d+:\d+$", a, re.I):
+    if not tpl or not is_multicast_addr(a):
         return a
     return tpl.replace("{addr}", a[6:])
 
 
+def is_multicast_addr(addr):
+    """严格校验 rtp://（或裸）IPv4 组播地址：点分四段数值合法 + 组播段(224-239) + 端口 1-65535。
+
+    full_addr / m3u_addr / 输出断言共用。此前用宽松正则 ^\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+$，
+    会放过 999.999.999.999:99999、公网单播 1.2.3.4:5140 等畸形/异类地址。"""
+    a = re.sub(r"^rtp://", "", (addr or "").strip(), flags=re.I)
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)\.(\d+):(\d+)$", a)
+    if not m:
+        return False
+    port = int(m.group(5))
+    try:
+        return ipaddress.IPv4Address(".".join(m.groups()[:4])).is_multicast and 1 <= port <= 65535
+    except ipaddress.AddressValueError:
+        return False
+
+
 def full_addr(addr):
-    """规则里的地址补全为 rtp://形式；非 IP:端口 形态返回 None。"""
+    """规则里的地址补全为 rtp://形式；非组播 IPv4:端口 形态返回 None。"""
     a = (addr or "").strip()
     if not a:
         return None
-    if re.match(r"^rtp://\d+\.\d+\.\d+\.\d+:\d+$", a, flags=re.I):
-        return "rtp://" + a[6:]
-    if re.match(r"^\d+\.\d+\.\d+\.\d+:\d+$", a):
-        return "rtp://" + a
+    if is_multicast_addr(a):
+        return "rtp://" + re.sub(r"^rtp://", "", a, flags=re.I)
     return None
 
 
@@ -168,9 +184,13 @@ def load_rules(path):
     # fcc 模板校验：缺 {addr} 会把所有地址渲染成同一个 URL；缺 fcc= 则失去快速换台
     fcc_tpl_cfg = (data.get("fcc_m3u_addr_template") or "").strip()
     if fcc_tpl_cfg and "{addr}" not in fcc_tpl_cfg:
-        die("规则 fcc_m3u_addr_template 缺少 {{addr}} 占位符", 2)
+        die("规则 fcc_m3u_addr_template 缺少 {addr} 占位符", 2)
     if fcc_tpl_cfg and "fcc=" not in fcc_tpl_cfg:
         die("规则 fcc_m3u_addr_template 应包含 fcc= 参数（否则 fcc.m3u 无快速换台）", 2)
+    # 回看模板校验：缺 {url} 时 catchup-source 无法拼出回看地址（与文档声明的"必须含 {url}"一致）
+    catchup_tpl_cfg = (data.get("catchup_template") or "").strip()
+    if catchup_tpl_cfg and "{url}" not in catchup_tpl_cfg:
+        die("规则 catchup_template 缺少 {url} 占位符（回看地址无法拼接）", 2)
     return data
 
 
@@ -360,6 +380,33 @@ def write_txt(path, out_groups):
     return n_ch, n_addr
 
 
+def check_output_contract(out_groups):
+    """输出契约断言（写文件前调用）：全部地址为 rtp://组播IPv4:端口、无同名频道、无跨组重复地址。
+
+    full_addr 在抓取表与基线两处已把关，这里防御性兜底；同名/跨组重复可能由 group_rename
+    合并分组或基线合并引入（曾被实测复现），PC 端校验会因此失败而路由器守卫只看计数放行，
+    统一在构建期 die 指名（现网基线 243 地址 0 重复；合法需求出现时再放宽为告警）。"""
+    bad_addr = [(g, n, a) for g, blocks in out_groups.items()
+                for n, aa in blocks for a in aa
+                if not is_multicast_addr(a)]
+    if bad_addr:
+        g, n, a = bad_addr[0]
+        die(f"输出含 {len(bad_addr)} 条非 rtp:// 组播地址（输出契约要求全部为 rtp://IP:端口），"
+            f"首条: [{g}] {n} {a}", 1)
+    name_owner = {}
+    addr_owner = {}
+    for g, blocks in out_groups.items():
+        for n, aa in blocks:
+            if n in name_owner:
+                die(f"输出频道重名: [{name_owner[n]}] 与 [{g}] 均有「{n}」", 1)
+            name_owner[n] = g
+            for a in aa:
+                ka = key(a)
+                if ka in addr_owner and addr_owner[ka] != g:
+                    die(f"输出地址跨组重复: {a} 同时出现在 [{addr_owner[ka]}] 与 [{g}]", 1)
+                addr_owner[ka] = g
+
+
 def parse_baseline_txt(path):
     """dx.txt -> OrderedDict{group: [[name, [addr]], ...]}（保持分组/频道/地址顺序）。
 
@@ -380,6 +427,8 @@ def parse_baseline_txt(path):
             cur = groups.setdefault(line[:-8], [])
             continue
         if "," not in line:
+            # dx.txt 契约格式为 `分组,#genre#` / `名称,地址`；无逗号行必是畸形，报错而非静默跳过
+            bad.append(line)
             continue
         name, addr = line.split(",", 1)
         name = name.strip()
@@ -400,8 +449,8 @@ def parse_baseline_txt(path):
         else:
             add_unique(block[1], addr)
     if bad:
-        die(f"基线 {path} 含 {len(bad)} 条非法地址行（须为 rtp://IP:端口 或 IP:端口），"
-            f"请先人工清理基线，前 3 条: {bad[:3]}", 1)
+        die(f"基线 {path} 含 {len(bad)} 条非法行（格式须为 `分组,#genre#` 或 `名称,rtp://组播IP:端口`；"
+            f"无逗号行、非组播地址均算非法），请先人工清理基线，前 3 条: {bad[:3]}", 1)
     return groups
 
 
@@ -811,16 +860,8 @@ def main():
     if rules.get("epg_lookup", True) and (args.epg_file or epg_url):
         epg_lookup = load_epg_lookup(args.epg_file, None if args.epg_file else epg_url)
 
-    # 输出契约断言：所有地址必须是 rtp://IP:端口 组播（full_addr 在抓取表与基线两处已把关，
-    # 这里是防御性兜底——若未来 full_addr 被放宽，宁可在此明确失败，也不让非组播地址
-    # 原样写进两份 m3u、触发 fcc 一致性守卫的模糊报错）
-    bad_addr = [(g, n, a) for g, blocks in out_groups.items()
-                for n, aa in blocks for a in aa
-                if not re.match(r"^rtp://\d+\.\d+\.\d+\.\d+:\d+$", a, re.I)]
-    if bad_addr:
-        g, n, a = bad_addr[0]
-        die(f"输出含 {len(bad_addr)} 条非 rtp:// 组播地址（输出契约要求全部为 rtp://IP:端口），"
-            f"首条: [{g}] {n} {a}", 1)
+    # 输出契约断言（全量地址 rtp://组播 + 无同名频道 + 无跨组重复地址），违规 die 指名
+    check_output_contract(out_groups)
 
     logo_index = None
     logo_provider = (rules.get("logo_provider") or "").strip()

@@ -1,0 +1,134 @@
+"""build-playlist.py 的版本化单测（DeepSeek 复审 P2-5：测试入库）。
+
+覆盖：load_rules 模板占位符校验（catchup/fcc/废弃键）、严格组播地址校验
+（ipaddress：数值合法 + 组播段 + 端口范围）、输出契约检查（全量 rtp://组播 +
+无同名频道 + 无跨组重复地址）。
+
+运行：python -m unittest discover -s tests -v （在 openwrt-iptv-pc-tools 仓根执行）
+注意：run-daily.py / archive_m3u.py / common.py 的测试在 PC 工作区 epg/tests/
+（不入库，因其依赖 iptv 仓路径与工作区脚本）。
+"""
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BP_PATH = os.path.normpath(os.path.join(HERE, '..', 'scripts', 'iptv', 'build-playlist.py'))
+
+
+def _load_bp():
+    spec = importlib.util.spec_from_file_location('bp_under_test', BP_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _write(tmpdir, name, content):
+    p = os.path.join(tmpdir, name)
+    with open(p, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(content)
+    return p
+
+
+class TestRulesTemplateValidation(unittest.TestCase):
+    """load_rules 的模板占位符校验"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bp = _load_bp()
+
+    def _rules(self, tmpdir, **kw):
+        data = {'group_order': ['央视'], 'm3u_addr_template': '', 'fcc_m3u_addr_template': ''}
+        data.update(kw)
+        return self.bp.load_rules(_write(tmpdir, 'rules.json', json.dumps(data)))
+
+    def test_valid_templates_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self._rules(
+                d,
+                fcc_m3u_addr_template='http://192.168.31.1:5140/rtp/{addr}?fcc=1.2.3.4:8027',
+                catchup_template=' catchup="default" catchup-source="{url}?playseek=x"')
+            self.assertEqual(r['m3u_addr_template'], '')
+            self.assertIn('{url}', r['catchup_template'])
+
+    def test_m3u_addr_template_deprecated_rejected(self):
+        # m3u_addr_template 已废弃（dx.m3u 固定 rtp:// 组播），配置非空值直接报错
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SystemExit):
+                self._rules(d, m3u_addr_template='http://192.168.31.1:5140/rtp/{addr}')
+
+    def test_fcc_template_missing_addr_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SystemExit):
+                self._rules(d, fcc_m3u_addr_template='http://192.168.31.1:5140/rtp/?fcc=1.2.3.4:8027')
+
+    def test_fcc_template_missing_fcc_param_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SystemExit):
+                self._rules(d, fcc_m3u_addr_template='http://192.168.31.1:5140/rtp/{addr}')
+
+    def test_catchup_template_missing_url_rejected(self):
+        # catchup_template 缺 {url} 时回看地址无法拼接（与文档"必须含 {url}"一致）
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SystemExit):
+                self._rules(d, catchup_template=' catchup="default" catchup-source="no-url"')
+
+
+class TestMulticastAddr(unittest.TestCase):
+    """严格组播地址校验（ipaddress）与输出契约检查"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bp = _load_bp()
+
+    def test_strict_full_addr(self):
+        # 数值合法 + 组播段(224-239) + 端口 1-65535；宽松正则时代 999.999/公网单播会被放过
+        self.assertEqual(self.bp.full_addr('239.94.0.31:5140'), 'rtp://239.94.0.31:5140')
+        self.assertEqual(self.bp.full_addr('rtp://239.94.0.31:5140'), 'rtp://239.94.0.31:5140')
+        self.assertIsNone(self.bp.full_addr('999.999.999.999:99999'))
+        self.assertIsNone(self.bp.full_addr('1.2.3.4:5140'))
+        self.assertIsNone(self.bp.full_addr('239.94.0.31:0'))
+        self.assertIsNone(self.bp.full_addr('239.94.0.31:70000'))
+        self.assertIsNone(self.bp.full_addr(''))
+        self.assertIsNone(self.bp.full_addr('http://ss.example.com/hls/1.m3u8'))
+
+    def test_m3u_addr_rejects_non_multicast(self):
+        # m3u_addr 对非组播输入原样返回（不渲染单播）
+        tpl = 'http://192.168.31.1:5140/rtp/{addr}?fcc=1.1.1.1:8027'
+        self.assertEqual(self.bp.m3u_addr('1.2.3.4:5140', tpl), '1.2.3.4:5140')
+        self.assertEqual(self.bp.m3u_addr('rtp://239.1.1.1:5140', tpl),
+                         'http://192.168.31.1:5140/rtp/239.1.1.1:5140?fcc=1.1.1.1:8027')
+
+    def test_output_contract_passes_normal(self):
+        groups = {'央视': [['CCTV1', ['rtp://239.1.1.1:5140']]]}
+        self.bp.check_output_contract(groups)  # 不抛异常即通过
+
+    def test_output_contract_dup_name_dies(self):
+        # 同组两块同名 / 跨组同名频道均 die（group_rename 合并、基线合并可能引入）
+        same_group = {'央视': [['CCTV1', ['rtp://239.1.1.1:5140']],
+                               ['CCTV1', ['rtp://239.1.1.2:5140']]]}
+        with self.assertRaises(SystemExit):
+            self.bp.check_output_contract(same_group)
+        cross_group = {'央视': [['CCTV1', ['rtp://239.1.1.1:5140']]],
+                       '卫视': [['CCTV1', ['rtp://239.1.1.2:5140']]]}
+        with self.assertRaises(SystemExit):
+            self.bp.check_output_contract(cross_group)
+
+    def test_output_contract_cross_group_dup_addr_dies(self):
+        # 同一地址出现在两个分组 → die
+        groups = {'央视': [['CCTV1', ['rtp://239.1.1.1:5140']]],
+                  '卫视': [['CCTV2', ['rtp://239.1.1.1:5140']]]}
+        with self.assertRaises(SystemExit):
+            self.bp.check_output_contract(groups)
+
+    def test_output_contract_bad_addr_dies(self):
+        groups = {'央视': [['CCTV1', ['http://ss.example.com/hls/1.m3u8']]]}
+        with self.assertRaises(SystemExit):
+            self.bp.check_output_contract(groups)
+
+
+if __name__ == '__main__':
+    unittest.main()
