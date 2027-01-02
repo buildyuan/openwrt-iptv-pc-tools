@@ -1,8 +1,9 @@
 """build-playlist.py 的版本化单测（DeepSeek 复审 P2-5：测试入库）。
 
 覆盖：load_rules 模板占位符校验（catchup/fcc/废弃键）、严格组播地址校验
-（ipaddress：数值合法 + 组播段 + 端口范围）、输出契约检查（全量 rtp://组播 +
-无同名频道 + 无跨组重复地址）。
+（ipaddress：数值合法 + 组播段 + 端口范围 + 前导零拒绝）、输出契约检查
+（全量 rtp://组播 + 无同名频道 + 无重复地址，全局查重）、基线解析非法行
+die 口径（无逗号/空名称/空地址/非组播）。
 
 运行：python -m unittest discover -s tests -v （在 openwrt-iptv-pc-tools 仓根执行）
 注意：run-daily.py / archive_m3u.py / common.py 的测试在 PC 工作区 epg/tests/
@@ -95,6 +96,14 @@ class TestMulticastAddr(unittest.TestCase):
         self.assertIsNone(self.bp.full_addr(''))
         self.assertIsNone(self.bp.full_addr('http://ss.example.com/hls/1.m3u8'))
 
+    def test_leading_zero_rejected(self):
+        # 前导零端口/IP 段有渲染歧义（:05140、239.049.x.x），一律拒绝（DeepSeek 二轮 P3-5）；
+        # "0" 段本身合法
+        self.assertIsNone(self.bp.full_addr('239.94.0.31:05140'))
+        self.assertIsNone(self.bp.full_addr('rtp://239.94.0.31:05140'))
+        self.assertIsNone(self.bp.full_addr('239.049.0.31:5140'))
+        self.assertEqual(self.bp.full_addr('239.0.0.31:5140'), 'rtp://239.0.0.31:5140')
+
     def test_m3u_addr_rejects_non_multicast(self):
         # m3u_addr 对非组播输入原样返回（不渲染单播）
         tpl = 'http://192.168.31.1:5140/rtp/{addr}?fcc=1.1.1.1:8027'
@@ -124,10 +133,56 @@ class TestMulticastAddr(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.bp.check_output_contract(groups)
 
+    def test_output_contract_same_group_dup_addr_dies(self):
+        # 同组内两个不同频道复用同一地址 → die（DeepSeek 二轮 P3-1：地址查重全局化，
+        # 与 update.validate 全局查重对称）
+        groups = {'央视': [['CCTV1', ['rtp://239.1.1.1:5140']],
+                           ['CCTV2', ['rtp://239.1.1.1:5140']]]}
+        with self.assertRaises(SystemExit):
+            self.bp.check_output_contract(groups)
+
     def test_output_contract_bad_addr_dies(self):
         groups = {'央视': [['CCTV1', ['http://ss.example.com/hls/1.m3u8']]]}
         with self.assertRaises(SystemExit):
             self.bp.check_output_contract(groups)
+
+
+class TestBaselineTxt(unittest.TestCase):
+    """parse_baseline_txt 非法行 die 口径（DeepSeek 二轮 P3-2：空名称/空地址不再静默跳过）"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bp = _load_bp()
+
+    def test_valid_baseline_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = _write(d, 'dx.txt', '央视,#genre#\nCCTV1,rtp://239.1.1.1:5140\n')
+            g = self.bp.parse_baseline_txt(p)
+            self.assertEqual(g['央视'], [['CCTV1', ['rtp://239.1.1.1:5140']]])
+
+    def test_empty_addr_line_dies(self):
+        # 空地址字段（名称,）此前静默跳过，与"非法行 die"口径不一 → 改为 die
+        with tempfile.TemporaryDirectory() as d:
+            p = _write(d, 'dx.txt', '央视,#genre#\nCCTV1,\n')
+            with self.assertRaises(SystemExit):
+                self.bp.parse_baseline_txt(p)
+
+    def test_empty_name_line_dies(self):
+        # 空名称行（,rtp://...）同样 die
+        with tempfile.TemporaryDirectory() as d:
+            p = _write(d, 'dx.txt', '央视,#genre#\n,rtp://239.1.1.1:5140\n')
+            with self.assertRaises(SystemExit):
+                self.bp.parse_baseline_txt(p)
+
+    def test_no_comma_and_bad_addr_die(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = _write(d, 'dx.txt', '央视,#genre#\nCCTV1\n')
+            with self.assertRaises(SystemExit):
+                self.bp.parse_baseline_txt(p)
+        with tempfile.TemporaryDirectory() as d:
+            p = _write(d, 'dx.txt', '央视,#genre#\nCCTV1,http://ss.example.com/hls/1.m3u8\n')
+            with self.assertRaises(SystemExit):
+                self.bp.parse_baseline_txt(p)
 
 
 if __name__ == '__main__':

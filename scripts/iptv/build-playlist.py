@@ -136,13 +136,17 @@ def m3u_addr(addr, template):
 
 
 def is_multicast_addr(addr):
-    """严格校验 rtp://（或裸）IPv4 组播地址：点分四段数值合法 + 组播段(224-239) + 端口 1-65535。
+    """严格校验 rtp://（或裸）IPv4 组播地址：点分四段数值合法 + 组播段(224-239) + 端口 1-65535；
+    IP 段与端口均不接受前导零（:05140 / 239.049.x.x 有渲染歧义，拒绝以保证校验与输出字节一致）。
 
     full_addr / m3u_addr / 输出断言共用。此前用宽松正则 ^\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+$，
-    会放过 999.999.999.999:99999、公网单播 1.2.3.4:5140 等畸形/异类地址。"""
+    会放过 999.999.999.999:99999、公网单播 1.2.3.4:5140 等畸形/异类地址。
+    （与 PC 工作区 epg/common.py 的同名函数同口径，DeepSeek 二轮 P2-1/P3-5。）"""
     a = re.sub(r"^rtp://", "", (addr or "").strip(), flags=re.I)
     m = re.match(r"^(\d+)\.(\d+)\.(\d+)\.(\d+):(\d+)$", a)
     if not m:
+        return False
+    if any(g != "0" and g.startswith("0") for g in m.groups()):
         return False
     port = int(m.group(5))
     try:
@@ -381,11 +385,13 @@ def write_txt(path, out_groups):
 
 
 def check_output_contract(out_groups):
-    """输出契约断言（写文件前调用）：全部地址为 rtp://组播IPv4:端口、无同名频道、无跨组重复地址。
+    """输出契约断言（写文件前调用）：全部地址为 rtp://组播IPv4:端口、无同名频道、无重复地址。
 
-    full_addr 在抓取表与基线两处已把关，这里防御性兜底；同名/跨组重复可能由 group_rename
-    合并分组或基线合并引入（曾被实测复现），PC 端校验会因此失败而路由器守卫只看计数放行，
-    统一在构建期 die 指名（现网基线 243 地址 0 重复；合法需求出现时再放宽为告警）。"""
+    full_addr 在抓取表与基线两处已把关，这里防御性兜底；同名/重复地址可能由
+    group_rename 合并分组或基线合并引入（曾被实测复现），PC 端校验会因此失败而
+    路由器守卫只看计数放行，统一在构建期 die 指名。地址查重是全局的——同组内
+    两个不同频道复用同一地址与跨组重复同样拦截（与 update.validate 全局查重对称；
+    现网基线 243 地址 0 重复；合法需求出现时再放宽为告警）。"""
     bad_addr = [(g, n, a) for g, blocks in out_groups.items()
                 for n, aa in blocks for a in aa
                 if not is_multicast_addr(a)]
@@ -402,17 +408,19 @@ def check_output_contract(out_groups):
             name_owner[n] = g
             for a in aa:
                 ka = key(a)
-                if ka in addr_owner and addr_owner[ka] != g:
-                    die(f"输出地址跨组重复: {a} 同时出现在 [{addr_owner[ka]}] 与 [{g}]", 1)
-                addr_owner[ka] = g
+                if ka in addr_owner:
+                    og, on = addr_owner[ka]
+                    die(f"输出地址重复: {a} 已被 [{og}]/「{on}」使用，现又出现在 [{g}]/「{n}」", 1)
+                addr_owner[ka] = (g, n)
 
 
 def parse_baseline_txt(path):
     """dx.txt -> OrderedDict{group: [[name, [addr]], ...]}（保持分组/频道/地址顺序）。
 
-    基线里出现非 rtp://IP:端口（或裸 IP:端口）的地址行时直接报错并指名行内容——
-    否则该行会被静默丢弃、输出比基线少一条，每日任务在 guard 报
-    "output shrank" 且不指名，排障困难（历史 dx.txt 曾混入外网 http 源）。
+    基线里出现非 rtp://IP:端口（或裸 IP:端口）的地址行、无逗号畸形行、空名称行
+    （,rtp://...）或空地址行（名称,）时直接报错并指名行内容——否则该行会被静默丢弃、
+    输出比基线少一条，每日任务在 guard 报 "output shrank" 且不指名，排障困难
+    （历史 dx.txt 曾混入外网 http 源）。
     """
     if not os.path.exists(path):
         die(f"找不到基线播放列表: {path}", 1)
@@ -434,10 +442,12 @@ def parse_baseline_txt(path):
         name = name.strip()
         fa = full_addr(addr)
         if not name:
+            # 空名称行（,rtp://...）与非法行同一口径：die 指名，不静默跳过
+            bad.append(line)
             continue
         if fa is None:
-            if not addr.strip():
-                continue  # 空地址字段（名称,）静默跳过
+            # 空地址字段（名称,）与非组播地址一律算非法——与"非法行 die"口径一致
+            # （此前空地址静默跳过，会让输出比基线少一条且不指名，排障困难）
             bad.append(line)
             continue
         addr = fa
@@ -450,7 +460,7 @@ def parse_baseline_txt(path):
             add_unique(block[1], addr)
     if bad:
         die(f"基线 {path} 含 {len(bad)} 条非法行（格式须为 `分组,#genre#` 或 `名称,rtp://组播IP:端口`；"
-            f"无逗号行、非组播地址均算非法），请先人工清理基线，前 3 条: {bad[:3]}", 1)
+            f"无逗号行、空名称、空地址、非组播地址均算非法），请先人工清理基线，前 3 条: {bad[:3]}", 1)
     return groups
 
 

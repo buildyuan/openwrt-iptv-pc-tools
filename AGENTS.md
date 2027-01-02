@@ -20,6 +20,7 @@
 - **运行时目录**：`capture/`（pcap → http → channels → epg → report），不入库；配置在 `config/`，其中 `.example` 入库、真实文件不入库。
 - **目录按域划分**：`scripts/iptv/` 只放 IPTV 频道表脚本，`scripts/epg/` 只放 EPG 节目单脚本，`scripts/capture/` 放两者共用的抓包/解析工具（`capture-ctl.py`、`parse-http.py`），`scripts/lib/` 放被导入的共享库；不得把 IPTV 与 EPG 的业务脚本混放同一目录。
 - **共享代码**：`scripts/lib/router-ssh.py`（SSH、配置解析）由各脚本用 `importlib.util.spec_from_file_location` 加载；`parse-channel-list.py` 作为模块被 `refetch-channel-list.py` 复用（`parse_channels()` / `sanitize()` / `write_outputs()`）。
+- **测试**：`tests/test_build_playlist.py`（unittest，stdlib）覆盖 `build-playlist.py` 的规则校验/组播地址校验/输出契约/基线非法行 die 口径，在仓根 `python -m unittest discover -s tests -v` 运行；修改 `scripts/iptv/build-playlist.py` 后必须先跑该测试再同步副本。`run-daily.py` / `archive_m3u.py` / `common.py` 的回归测试（约 50 例）在 PC 工作区 `epg/tests/`，不入库（依赖 iptv 仓路径与工作区脚本）；`run-daily.py` 仅存在于 `buildyuan/iptv`（路由器主流程，非同源文件）。
 - **脚本头部**：每个脚本有一行 `#!/usr/bin/env python3`、`# -*- coding: utf-8 -*-`、docstring（原理、用法、退出码、注意）。
 
 ### 1.1 与 buildyuan/iptv 的上下游关系（同源文件，必须同步）
