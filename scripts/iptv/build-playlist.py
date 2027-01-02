@@ -120,7 +120,7 @@ def key(addr):
     """地址归一：rtp:// 去前缀；rtp2httpd 单播地址还原为 IP:端口，用于比较/匹配。
     （udpxy 已弃用，其 /udp/ 路径形态不在此识别范围）"""
     a = (addr or "").strip().lstrip("\ufeff")
-    m = re.match(r"^https?://[^/]+/rtp/(\d+\.\d+\.\d+\.\d+:\d+)", a, re.I)
+    m = re.match(r"^https?://[^/]+/rtp/([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+)", a, re.I)
     if m:
         return m.group(1)
     return re.sub(r"^rtp://", "", a, flags=re.I)
@@ -141,9 +141,11 @@ def is_multicast_addr(addr):
 
     full_addr / m3u_addr / 输出断言共用。此前用宽松正则 ^\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+$，
     会放过 999.999.999.999:99999、公网单播 1.2.3.4:5140 等畸形/异类地址。
-    （与 PC 工作区 epg/common.py 的同名函数同口径，DeepSeek 二轮 P2-1/P3-5。）"""
+    （与 PC 工作区 epg/common.py 的同名函数同口径，DeepSeek 二轮 P2-1/P3-5；
+    正则用 [0-9] 不用 \\d——Python 的 \\d 默认匹配全角/阿拉伯文等 Unicode 数字，
+    int() 同样接受，会把非 ASCII 数字的地址放行进播放列表。R3-1）"""
     a = re.sub(r"^rtp://", "", (addr or "").strip(), flags=re.I)
-    m = re.match(r"^(\d+)\.(\d+)\.(\d+)\.(\d+):(\d+)$", a)
+    m = re.match(r"^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+):([0-9]+)$", a)
     if not m:
         return False
     if any(g != "0" and g.startswith("0") for g in m.groups()):
@@ -517,6 +519,7 @@ def merge_with_baseline(base_groups, cap_groups, rules, log):
     group_map = rules.get("baseline_group_map") or {}
     merged = collections.OrderedDict()
     seen, kept_only, updated, added_ch = set(), 0, [], []
+    kept_names = []
     for g, blocks in base_groups.items():
         out_blocks = []
         for name, addrs in blocks:
@@ -524,6 +527,7 @@ def merge_with_baseline(base_groups, cap_groups, rules, log):
             if name not in cap_map:
                 out_blocks.append([name, list(addrs)])
                 kept_only += 1
+                kept_names.append(f"[{g}]{name}")
                 continue
             # 基线地址全部保留（含基线独有的额外源）；只补充抓取表中新出现的官方地址
             kept = list(addrs)
@@ -559,7 +563,35 @@ def merge_with_baseline(base_groups, cap_groups, rules, log):
     log.append(
         f"baseline-merge: updated={len(updated)} added_channels={len(added_ch)} kept_only={kept_only}"
     )
+    if kept_names:
+        # 只打数量看不出混进坏台/旧名字，列名单便于审计（kept_only 是基线续命频道集合）
+        log.append("baseline-kept-only: " + ",".join(kept_names))
     return merged
+
+
+def reapply_drops(groups, rules, log):
+    """基线合并后重跑 drop_names / drop_groups（Kimi R4-P1）。
+
+    屏蔽规则只在 finalize_groups（合并前）生效；merge_with_baseline 会把"清洗后名单
+    没有但基线 dx.txt 里有"的频道按 kept_only 原样复活——一旦被屏蔽频道（如购物台）
+    进过一次基线，屏蔽就永久失效。合并后再兜一遍，保证屏蔽语义对基线频道同样成立。"""
+    drop_names = set(rules.get("drop_names") or [])
+    drop_groups = set(rules.get("drop_groups") or [])
+    if not drop_names and not drop_groups:
+        return groups
+    dropped_ch = dropped_grp = 0
+    out = collections.OrderedDict()
+    for g, blocks in groups.items():
+        if g in drop_groups:
+            dropped_grp += sum(1 for b in blocks if b[1])
+            continue
+        kept = [b for b in blocks if b[0] not in drop_names]
+        dropped_ch += len(blocks) - len(kept)
+        if kept:
+            out[g] = kept
+    if dropped_ch or dropped_grp:
+        log.append(f"drop-after-merge: channels={dropped_ch} group_channels={dropped_grp}")
+    return out
 
 
 def warn(msg):
@@ -844,6 +876,13 @@ def main():
                     help="本地台标清单 JSON（Gitee git tree 或文件名数组）；不传则按 rules.logo_index_url 拉取")
     args = ap.parse_args()
 
+    # CLI 文件名参数前置校验（Kimi R4-P2-4）：此前 --fcc-name 校验在写完 dx.txt/dx.m3u
+    # 之后——传错路径时报参数错误但前两个文件已经落盘；--basename 拼进输出路径，
+    # 传 ../xxx 会把文件写到 --out-dir 之外
+    for label, v in (("basename", args.basename), ("fcc-name", args.fcc_name)):
+        if v is not None and (v != os.path.basename(v) or v in ("", ".", "..")):
+            die(f"{label} 只能是纯文件名（不含路径分隔符）: {v}", 2)
+
     rules = load_rules(args.rules)
     chans = load_channels(args.channels)
     include_pip = bool(args.include_pip or rules.get("keep_pip"))
@@ -865,6 +904,9 @@ def main():
         base_groups = parse_baseline_txt(base_txt)
         base_info = parse_baseline_m3u(base_m3u)
         out_groups = merge_with_baseline(base_groups, out_groups, rules, log)
+        # 屏蔽规则兜底（Kimi R4-P1）：drop_names/drop_groups 在合并前已跑过一次，
+        # 基线合并会把基线里已有但被屏蔽的频道按 kept_only 原样复活——合并后再兜一遍
+        out_groups = reapply_drops(out_groups, rules, log)
 
     epg_lookup = None
     if rules.get("epg_lookup", True) and (args.epg_file or epg_url):
@@ -897,9 +939,6 @@ def main():
     # fcc.m3u：与 dx.m3u 同频道/元数据/回看，仅地址行换成 rtp2httpd+FCC 单播（未配置模板则不生成）
     fcc_tpl = (rules.get("fcc_m3u_addr_template") or "").strip()
     fcc_name = args.fcc_name or ("fcc.m3u" if args.basename == "dx" else args.basename + "-fcc.m3u")
-    # 只允许纯文件名：防止 --fcc-name 带 ../ 等路径逃出 out-dir
-    if fcc_name != os.path.basename(fcc_name) or fcc_name in ("", ".", ".."):
-        die(f"fcc 文件名只能是纯文件名（不含路径分隔符）: {fcc_name}", 2)
     fcc_path = None
     if fcc_tpl:
         fcc_path = os.path.join(args.out_dir, fcc_name)

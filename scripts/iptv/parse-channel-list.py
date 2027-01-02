@@ -31,7 +31,10 @@ import sys
 
 GROUP_ORDER = ["央视", "4K", "卫视", "本地", "专区", "其他"]
 PIP_MARK = "画中画"
-CHANNEL_RE = re.compile(r"CTCSetConfig\('Channel','(.*?)'\);", re.S)
+# 捕获用 [^'] 而非 .*?（Kimi R4-P2-5）：re.S 下 .*? 遇到缺 `');` 结尾的截断记录会把
+# 后面所有正常频道吞进自己肚子里（实测两条变一条、甲台静默消失）；[^'] 在下一条
+# 记录的字符串定界符处自然停下，截断只损失当条
+CHANNEL_RE = re.compile(r"CTCSetConfig\('Channel','([^']*)'\);", re.S)
 ATTR_RE = re.compile(r'(\w+)="([^"]*)"')
 
 
@@ -40,9 +43,21 @@ def parse_channels(html):
     return [dict(ATTR_RE.findall(m.group(1).strip())) for m in CHANNEL_RE.finditer(html or "")]
 
 
+def _int_or(v, default=0):
+    """字段转 int，脏数据（"abc" 等）返回默认值而不是抛异常毁掉整张表
+    （TimeShiftLength 等元字段出错不应让 run-daily 的 parse 阶段全表失败）。"""
+    try:
+        return int(str(v).strip() or 0)
+    except (TypeError, ValueError):
+        return default
+
+
 def multicast_of(url):
-    """把 igmp://x:port 或 rtp://x:port 统一成 rtp://x:port；非组播地址返回 None。"""
-    m = re.match(r"(?:igmp|rtp)://([0-9.]+):(\d+)", (url or "").strip())
+    """把 igmp://x:port 或 rtp://x:port 统一成 rtp://x:port；非组播地址返回 None。
+
+    正则锚定到结尾（Kimi R4-P2-5）：不锚定会从 igmp://8.8.8.8:5140xyz 里提取出
+    8.8.8.8:5140——地址被截断污染却不报错；build 层 is_multicast_addr 仍会兜底。"""
+    m = re.match(r"(?:igmp|rtp)://([0-9.]+):([0-9]+)$", (url or "").strip())
     return f"rtp://{m.group(1)}:{m.group(2)}" if m else None
 
 
@@ -76,7 +91,7 @@ def sanitize(raw, local_keywords=(), local_group="本地"):
             "multicast": mc,
             "is_hd": c.get("IsHDChannel") == "2",
             "timeshift": c.get("TimeShift") == "1",
-            "timeshift_len": int(c.get("TimeShiftLength") or 0),
+            "timeshift_len": _int_or(c.get("TimeShiftLength")),
             "has_timeshift_url": bool(c.get("TimeShiftURL")),
             "pip": PIP_MARK in name,
             "group": group_of(name, local_keywords, local_group),
@@ -111,7 +126,9 @@ def write_outputs(chans, out_dir, local_group="本地", prefix="channels"):
             for c in items:
                 if not c["multicast"]:
                     continue
-                f.write(f'#EXTINF:-1 tvg-name="{c["name"]}" group-title="{c["group"]}",{c["name"]}\n')
+                name = c["name"].replace('"', "&quot;")
+                group = c["group"].replace('"', "&quot;")
+                f.write(f'#EXTINF:-1 tvg-name="{name}" group-title="{group}",{c["name"]}\n')
                 f.write(c["multicast"] + "\n")
 
     write_m3u(os.path.join(out_dir, f"{prefix}-all.m3u"), chans)
@@ -143,7 +160,8 @@ def main(argv=None):
 
     if not os.path.isfile(args.html):
         raise SystemExit(f"[parse-channel-list] 找不到文件: {args.html}")
-    html = open(args.html, encoding="utf-8", errors="replace").read()
+    with open(args.html, encoding="utf-8", errors="replace") as f:
+        html = f.read()
     raw = parse_channels(html)
     if not raw:
         print("[parse-channel-list] 未解析到任何 CTCSetConfig('Channel', ...) 记录；"

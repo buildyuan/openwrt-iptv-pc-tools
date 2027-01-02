@@ -104,6 +104,12 @@ class TestMulticastAddr(unittest.TestCase):
         self.assertIsNone(self.bp.full_addr('239.049.0.31:5140'))
         self.assertEqual(self.bp.full_addr('239.0.0.31:5140'), 'rtp://239.0.0.31:5140')
 
+    def test_unicode_digits_rejected(self):
+        # R3-1：\d 默认匹配全角等 Unicode 数字（int() 也接受），正则必须用 [0-9]
+        self.assertIsNone(self.bp.full_addr('rtp://２３９.１.１.１:５１４０'))
+        self.assertIsNone(self.bp.full_addr('٢٣٩.١.١.١:5140'))
+        self.assertEqual(self.bp.full_addr('239.1.1.1:5140'), 'rtp://239.1.1.1:5140')
+
     def test_m3u_addr_rejects_non_multicast(self):
         # m3u_addr 对非组播输入原样返回（不渲染单播）
         tpl = 'http://192.168.31.1:5140/rtp/{addr}?fcc=1.1.1.1:8027'
@@ -183,6 +189,68 @@ class TestBaselineTxt(unittest.TestCase):
             p = _write(d, 'dx.txt', '央视,#genre#\nCCTV1,http://ss.example.com/hls/1.m3u8\n')
             with self.assertRaises(SystemExit):
                 self.bp.parse_baseline_txt(p)
+
+
+class TestReapplyDrops(unittest.TestCase):
+    """基线合并后 drop 兜底（Kimi R4-P1：屏蔽规则不被 kept_only 绕过）"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bp = _load_bp()
+
+    def test_drop_name_surviving_baseline_is_removed(self):
+        # 被屏蔽频道混进基线后由 kept_only 复活 → reapply_drops 必须再兜一遍
+        rules = {'drop_names': ['SCTV-6高清']}
+        log = []
+        groups = {'四川': [['SCTV-1', ['rtp://239.1.1.1:5140']],
+                           ['SCTV-6高清', ['rtp://239.1.1.2:5140']]]}
+        out = self.bp.reapply_drops(groups, rules, log)
+        self.assertEqual([b[0] for b in out['四川']], ['SCTV-1'])
+        self.assertTrue(any('drop-after-merge: channels=1' in l for l in log))
+
+    def test_drop_group_after_merge(self):
+        rules = {'drop_groups': ['购物']}
+        log = []
+        groups = {'购物': [['TV1', ['rtp://239.1.1.3:5140']]],
+                  '央视': [['CCTV1', ['rtp://239.1.1.1:5140']]]}
+        out = self.bp.reapply_drops(groups, rules, log)
+        self.assertNotIn('购物', out)
+        self.assertIn('央视', out)
+
+    def test_noop_without_rules(self):
+        groups = {'央视': [['CCTV1', ['rtp://239.1.1.1:5140']]]}
+        self.assertEqual(self.bp.reapply_drops(groups, {}, []), groups)
+
+
+class TestCliNameValidation(unittest.TestCase):
+    """CLI 文件名参数前置校验（Kimi R4-P2-4）：--basename/--fcc-name 不得含路径分隔符，
+    且校验必须在写文件之前（此前 --fcc-name 报错时 dx.txt/dx.m3u 已落盘）"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bp = _load_bp()
+
+    def _run_main(self, extra):
+        import tempfile
+        old_argv = sys.argv
+        d = tempfile.mkdtemp()
+        sys.argv = ['build-playlist.py', '--channels', os.path.join(d, 'x.json'),
+                    '--out-dir', os.path.join(d, 'out')] + extra
+        try:
+            with self.assertRaises(SystemExit) as cm:
+                self.bp.main()
+            return cm.exception.code
+        finally:
+            sys.argv = old_argv
+
+    def test_basename_escape_rejected_before_writes(self):
+        # --channels 文件不存在本会以 code 1 失败；提前校验必须先以 code 2 拦下 basename
+        code = self._run_main(['--basename', '../escaped'])
+        self.assertEqual(code, 2)
+
+    def test_fcc_name_with_slash_rejected_before_writes(self):
+        code = self._run_main(['--fcc-name', 'bad/name.m3u'])
+        self.assertEqual(code, 2)
 
 
 if __name__ == '__main__':
